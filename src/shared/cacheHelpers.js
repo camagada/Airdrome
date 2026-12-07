@@ -5,6 +5,7 @@
 
 var DEFAULT_BACKOFF_BASE_MS = 2000
 var DEFAULT_BACKOFF_MAX_MS = 30000
+export var DEFAULT_IMAGE_REVALIDATE_TTL_MS = 7 * 24 * 60 * 60 * 1000
 
 /**
  * Parse an HTTP `Retry-After` header value (delta-seconds or HTTP-date) into
@@ -65,4 +66,35 @@ export function computeBackoffMs(attempt, retryAfterHeader, nowMs, baseMs, maxMs
 
   var exp = Math.max(0, (attempt || 1) - 1)
   return Math.min(max, base * Math.pow(2, exp))
+}
+
+/**
+ * Determine whether a cached image response should be revalidated in the
+ * background based on its `Date` header or the in-memory `lastCheckedMs` map.
+ *
+ * @param {string|null|undefined} dateHeader
+ * @param {number|null|undefined} lastCheckedMs
+ * @param {number} [nowMs]
+ * @param {number} [ttlMs]
+ * @returns {boolean}
+ */
+export function shouldRevalidateCachedImage(dateHeader, lastCheckedMs, nowMs, ttlMs) {
+  var now = nowMs != null ? nowMs : Date.now()
+  var ttl = ttlMs != null ? ttlMs : DEFAULT_IMAGE_REVALIDATE_TTL_MS
+
+  if (lastCheckedMs != null && Number.isFinite(Number(lastCheckedMs))) {
+    if ((now - Number(lastCheckedMs)) < ttl) {
+      return false
+    }
+  }
+
+  if (dateHeader) {
+    var parsed = Date.parse(dateHeader)
+
+    if (Number.isFinite(parsed)) {
+      return (now - parsed) >= ttl
+    }
+  }
+
+  return lastCheckedMs == null ? true : (now - Number(lastCheckedMs)) >= ttl
 }

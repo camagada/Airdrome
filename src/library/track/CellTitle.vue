@@ -6,6 +6,7 @@
         v-if="showImage && track.image"
         :src="track.image"
         loading="lazy"
+        decoding="async"
         :alt="track.album"
         class="rounded flex-shrink-0"
         style="width: 45px; height: 45px; object-fit: cover;"

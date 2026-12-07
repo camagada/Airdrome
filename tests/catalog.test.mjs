@@ -20,7 +20,12 @@ import {
   resolveArtistImage
 } from '../src/shared/catalogHelpers.js'
 import { computeVirtualRange } from '../src/shared/useVirtualWindow.js'
-import { parseRetryAfterMs, computeBackoffMs } from '../src/shared/cacheHelpers.js'
+import {
+  parseRetryAfterMs,
+  computeBackoffMs,
+  shouldRevalidateCachedImage,
+  DEFAULT_IMAGE_REVALIDATE_TTL_MS
+} from '../src/shared/cacheHelpers.js'
 import { parseEnvFile } from '../scripts/sync-catalog.mjs'
 
 test('extractGenreKeys extracts unique genres from genres array or string', function() {
@@ -292,4 +297,28 @@ test('computeBackoffMs honors Retry-After and falls back to capped exponential b
   assert.equal(computeBackoffMs(2, null, now), 4000)
   assert.equal(computeBackoffMs(3, null, now), 8000)
   assert.equal(computeBackoffMs(6, null, now), 30000)
+})
+
+test('shouldRevalidateCachedImage enforces 7-day TTL via Date header or memory map', function() {
+  var now = Date.UTC(2026, 11, 7, 12, 0, 0)
+  var twoDaysAgo = new Date(now - 2 * 24 * 60 * 60 * 1000).toUTCString()
+  var eightDaysAgo = new Date(now - 8 * 24 * 60 * 60 * 1000).toUTCString()
+
+  // Fresh Date header (< 7 days) -> skip revalidation
+  assert.equal(shouldRevalidateCachedImage(twoDaysAgo, null, now), false)
+
+  // Stale Date header (>= 7 days) -> revalidate
+  assert.equal(shouldRevalidateCachedImage(eightDaysAgo, null, now), true)
+
+  // Recently checked in memory (< 7 days) -> skip even if Date header is missing
+  assert.equal(shouldRevalidateCachedImage(null, now - 1000, now), false)
+
+  // Missing Date header and never checked -> allow initial check
+  assert.equal(shouldRevalidateCachedImage(null, null, now), true)
+
+  // Expired in-memory check (>= 7 days) -> revalidate
+  assert.equal(
+    shouldRevalidateCachedImage(null, now - DEFAULT_IMAGE_REVALIDATE_TTL_MS, now),
+    true
+  )
 })

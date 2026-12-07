@@ -6,12 +6,12 @@
       :class="{ 'tile-img--circle': circle }"
     >
       <router-link v-if="to" :to="to">
-        <img v-if="image" :src="image" loading="lazy" alt="Album cover">
-        <img v-else :src="fallback" alt="Fallback cover">
+        <img v-if="image" :src="image" loading="lazy" decoding="async" alt="Album cover">
+        <img v-else :src="fallback" decoding="async" alt="Fallback cover">
       </router-link>
       <template v-else>
-        <img v-if="image" :src="image" loading="lazy" alt="Album cover">
-        <img v-else :src="fallback" alt="Fallback cover">
+        <img v-if="image" :src="image" loading="lazy" decoding="async" alt="Album cover">
+        <img v-else :src="fallback" decoding="async" alt="Fallback cover">
       </template>
 
       <div v-if="$slots.actions" class="tile-actions">

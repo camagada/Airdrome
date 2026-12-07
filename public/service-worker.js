@@ -24,12 +24,18 @@ const OFFLINE_IMAGE_CACHE = 'images-offline-v1'
 
 // Limits
 const MAX_IMAGE_ENTRIES = 10000
+const IMAGE_REVALIDATE_TTL_MS = 7 * 24 * 60 * 60 * 1000
+const IMAGE_429_COOLDOWN_MS = 15 * 1000
+const IMAGE_429_MAX_COOLDOWN_MS = 60 * 1000
 // Trimming is checked probabilistically rather than on every write — an
 // exact key-count walk (`cache.keys()`) over up to MAX_IMAGE_ENTRIES items
 // is real work to do on every single image write. Being off by a few dozen
 // entries between checks costs nothing; doing a full keys() scan on every
 // cache.put() does.
 const TRIM_CHECK_PROBABILITY = 1 / 20
+
+const imageLastChecked = new Map()
+let imageCooldownUntil = 0
 
 // ─── App shell ────────────────────────────────────────────────────────────────
 // self.__WB_MANIFEST is replaced at build time by vite-plugin-pwa with the
@@ -178,8 +184,77 @@ self.addEventListener('fetch', event => {
 
 /* -------------------------------------------------- */
 /* IMAGE STRATEGY                                     */
-/* Cache first + background update                    */
+/* Cache first + TTL-gated background revalidation    */
 /* -------------------------------------------------- */
+
+function shouldRevalidateImage(cachedResponse, url, nowMs) {
+  const lastChecked = imageLastChecked.get(url)
+
+  if (lastChecked != null && (nowMs - lastChecked) < IMAGE_REVALIDATE_TTL_MS) {
+    return false
+  }
+
+  const dateHeader = cachedResponse.headers ? cachedResponse.headers.get('Date') : null
+
+  if (dateHeader) {
+    const parsed = Date.parse(dateHeader)
+
+    if (Number.isFinite(parsed)) {
+      const stale = (nowMs - parsed) >= IMAGE_REVALIDATE_TTL_MS
+
+      if (!stale) {
+        imageLastChecked.set(url, nowMs)
+      }
+
+      return stale
+    }
+  }
+
+  return lastChecked == null || (nowMs - lastChecked) >= IMAGE_REVALIDATE_TTL_MS
+}
+
+function applyImageCooldown(response) {
+  let delayMs = IMAGE_429_COOLDOWN_MS
+  const retryAfter = response.headers ? response.headers.get('Retry-After') : null
+
+  if (retryAfter) {
+    const raw = String(retryAfter).trim()
+
+    if (/^\d+(\.\d+)?$/.test(raw)) {
+      delayMs = Math.round(Number(raw) * 1000)
+    } else {
+      const parsed = Date.parse(raw)
+
+      if (Number.isFinite(parsed)) {
+        delayMs = Math.max(0, parsed - Date.now())
+      }
+    }
+  }
+
+  delayMs = Math.min(IMAGE_429_MAX_COOLDOWN_MS, Math.max(1000, delayMs))
+  imageCooldownUntil = Math.max(imageCooldownUntil, Date.now() + delayMs)
+}
+
+async function fetchAndUpdateImage(cache, request) {
+  if (Date.now() < imageCooldownUntil) {
+    return null
+  }
+
+  const response = await fetch(request)
+
+  if (response && response.status === 429) {
+    applyImageCooldown(response)
+    return response
+  }
+
+  if (response && response.ok) {
+    imageLastChecked.set(request.url, Date.now())
+    await cache.put(request, response.clone())
+    maybeTrimCache(IMAGE_CACHE, MAX_IMAGE_ENTRIES)
+  }
+
+  return response
+}
 
 async function imageStrategy(request) {
 
@@ -187,38 +262,31 @@ async function imageStrategy(request) {
 
   const cached = await cache.match(request)
 
-  // Return cached immediately
+  // Return cached immediately; only revalidate in background when stale (> 7 days)
   if (cached) {
+    const now = Date.now()
 
-    // Background refresh
-    fetch(request)
-      .then(async response => {
-
-        if (response && response.ok) {
-
-          await cache.put(request, response.clone())
-          maybeTrimCache(IMAGE_CACHE, MAX_IMAGE_ENTRIES)
-
-        }
-
-      })
-      .catch(() => {})
+    if (shouldRevalidateImage(cached, request.url, now)) {
+      imageLastChecked.set(request.url, now)
+      fetchAndUpdateImage(cache, request).catch(() => {})
+    }
 
     return cached
   }
 
+  if (Date.now() < imageCooldownUntil) {
+    return new Response('', { status: 429 })
+  }
+
   try {
 
-    const response = await fetch(request)
+    const response = await fetchAndUpdateImage(cache, request)
 
-    if (response && response.ok) {
-
-      await cache.put(request, response.clone())
-      maybeTrimCache(IMAGE_CACHE, MAX_IMAGE_ENTRIES)
-
+    if (response) {
+      return response
     }
 
-    return response
+    return new Response('', { status: 429 })
 
   } catch {
 
