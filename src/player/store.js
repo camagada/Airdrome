@@ -101,7 +101,10 @@ export var usePlayerStore = defineStore('player', {
       stereoWidthEnabled: localStorage.getItem('player.stereoWidth') === 'true',
 
       /** Whether the queue loops back to the beginning. */
-      repeat: localStorage.getItem('player.repeat') === 'true',
+      repeat: (localStorage.getItem('player.repeatMode') || (localStorage.getItem('player.repeat') === 'true' ? 'all' : 'off')) !== 'off',
+
+      /** Repeat mode: 'off', 'all', or 'one'. */
+      repeatMode: localStorage.getItem('player.repeatMode') || (localStorage.getItem('player.repeat') === 'true' ? 'all' : 'off'),
 
       /** Whether the queue was shuffled when loaded. */
       shuffle: localStorage.getItem('player.shuffle') === 'true',
@@ -158,6 +161,10 @@ export var usePlayerStore = defineStore('player', {
     nextTrack: function() {
       if (!this.queue || !this.queue.length) {
         return null
+      }
+
+      if (this.repeatMode === 'one') {
+        return this.track
       }
 
       // On the last track with repeat off there is no next track.
@@ -743,9 +750,15 @@ export var usePlayerStore = defineStore('player', {
       localStorage.setItem('player.stereoWidth', String(this.stereoWidthEnabled))
     },
 
-    /** Toggle queue repeat and persist it. */
+    /** Cycle repeat mode: off -> all -> one -> off. */
     toggleRepeat: function() {
-      this.repeat = !this.repeat
+      var order = ['off', 'all', 'one']
+      var currentIdx = order.indexOf(this.repeatMode)
+      var nextMode = order[(currentIdx + 1) % order.length]
+
+      this.repeatMode = nextMode
+      this.repeat = nextMode !== 'off'
+      localStorage.setItem('player.repeatMode', nextMode)
       localStorage.setItem('player.repeat', String(this.repeat))
     },
 

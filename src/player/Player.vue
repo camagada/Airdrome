@@ -4,7 +4,6 @@
     class="player"
     :class="{ visible: track }"
   >
-    <!-- visual layer (background + radius ONLY) -->
     <div
       class="player-shape"
       @contextmenu.prevent="onInfoContextMenu"
@@ -18,238 +17,240 @@
       @touchcancel="onInfoTouchEnd"
       @click.capture="onInfoClickCapture"
     >
-      <!-- layout layer (NO clipping) -->
-      <div class="player-content d-flex">
-        <div class="flex-fill">
+      <!-- Thin interactive progress bar at the top of the player -->
+      <div
+        ref="progressBarEl"
+        class="player-progress-bar"
+        role="slider"
+        aria-label="Track progress"
+        aria-valuemin="0"
+        :aria-valuemax="duration"
+        :aria-valuenow="Math.round(displayTime)"
+        tabindex="0"
+        @pointerdown="onProgressPointerDown"
+        @keydown="onProgressKeyDown"
+      >
+        <div
+          class="player-progress-fill"
+          :style="{ width: progressPercent + '%' }"
+        />
+      </div>
 
-          <!-- progress -->
-          <div
-            class="slider-click-zone"
-            @mouseenter="focusSlider"
-            @mouseleave="blurSlider"
-            @click="onSliderClick($event)"
-          >
-            <Slider
-              ref="progressSlider"
-              v-model="sliderValue"
-              :min="0"
-              :max="playerStore.duration"
-              :step="0.1"
-              :tooltips="true"
-              tooltip-position="bottom"
-              show-tooltip="focus"
-              :format="formatter"
-              orientation="horizontal"
-              :lazy="true"
-              class="playback-slider real-slider"
-              @start="onSliderDragStart"
-              @end="onSliderDragEnd"
-              @change="onSliderUpdate"
-            />
-          </div>
-
-          <!-- main row -->
-          <div class="player-row elevated">
-
-            <!-- track info -->
-            <div class="track-col">
-              <template v-if="track">
-                <div
-                  v-if="track.albumId"
-                  ref="coverEl"
-                  style="cursor: pointer"
-                  @click.stop="onAlbumClick"
-                  @mouseenter="showPreview"
-                  @mouseleave="hidePreview"
-                >
-                  <img
-                    v-if="track.image"
-                    :src="track.image"
-                    class="player-cover"
-                  >
-                  <img
-                    v-else
-                    src="@/shared/assets/fallback.svg"
-                    class="player-cover"
-                  >
-                </div>
-
-                <div style="min-width:0; flex:1;">
-                  <div class="player-text-wrap">
-                    <template v-if="track.artists.length">
-                      <router-link
-                        @click.stop
-                        :to="{ name: 'artist', params: { id: track.artists[0].id } }"
-                        class="player-link"
-                      >
-                        {{ track.artists[0].name }}
-                      </router-link>
-
-                      <span class="text-muted"> • </span>
-
-                      <router-link
-                        @click.stop
-                        :to="{ name: 'album', params: { id: track.albumId } }"
-                        class="player-link"
-                      >
-                        {{ track.title }}
-                      </router-link>
-                    </template>
-
-                    <template v-else>
-                      {{ track.title }}
-                    </template>
-                  </div>
-                </div>
-              </template>
+      <!-- Main 3-column player bar -->
+      <div class="player-bar">
+        <!-- Left: Cover, Title, Artist -->
+        <div class="player-left">
+          <template v-if="track">
+            <div
+              ref="coverEl"
+              class="player-cover-wrap"
+              :class="{ clickable: !!track.albumId }"
+              @click.stop="onAlbumClick"
+              @mouseenter="showPreview"
+              @mouseleave="hidePreview"
+            >
+              <img
+                v-if="track.image"
+                :src="track.image"
+                class="player-cover"
+                alt=""
+              >
+              <img
+                v-else
+                src="@/shared/assets/fallback.svg"
+                class="player-cover"
+                alt=""
+              >
             </div>
 
-            <!-- play control -->
-            <div class="play-controls">
-              <b-button
-                v-longpress-tooltip
-                variant="transparent"
-                class="btn-skip d-none d-md-inline-flex"
-                title="Previous track"
-                @click.stop="back"
+            <div class="player-track-meta">
+              <router-link
+                v-if="track.albumId"
+                :to="{ name: 'album', params: { id: track.albumId } }"
+                class="player-title player-link"
+                @click.stop
               >
-                <Icon icon="skip-start" />
-              </b-button>
+                {{ track.title }}
+              </router-link>
+              <div v-else class="player-title">
+                {{ track.title }}
+              </div>
 
-              <b-button
-                v-longpress-tooltip
-                variant="transparent"
-                class="btn-play"
-                :title="playTitle"
-                @click.stop="playPause"
+              <router-link
+                v-if="track.artists && track.artists.length && track.artists[0].id"
+                :to="{ name: 'artist', params: { id: track.artists[0].id } }"
+                class="player-artist player-link"
+                @click.stop
               >
-                <Icon :icon="playIcon" />
-              </b-button>
-
-              <b-button
-                v-longpress-tooltip
-                variant="transparent"
-                class="btn-skip"
-                title="Next track"
-                @click.stop="next"
-              >
-                <Icon icon="skip-end" />
-              </b-button>
-            </div>
-
-            <!-- right controls -->
-            <div class="right-controls">
-              <div class="d-flex flex-nowrap justify-content-end pe-3">
-
-                <div class="ms-2 d-none d-md-inline-flex align-items-center">
-                  <b-button
-                    v-longpress-tooltip
-                    title="Like"
-                    variant="transparent"
-                    class="m-0"
-                    @click.stop="toggleFavourite"
-                  >
-                    <Icon :icon="favouriteIcon" />
-                  </b-button>
-                </div>
-
-                <!-- overflow menu MUST NOT be clipped -->
-                <OverflowMenu direction="up">
-                  <div class="d-flex justify-content-center px-3 py-1 on-top">
-                    <Slider
-                      v-model="playerStore.volume"
-                      orientation="vertical"
-                      direction="rtl"
-                      :min="0"
-                      :max="1"
-                      :step="0.01"
-                      :tooltips="false"
-                      class="volume-slider"
-                      @update="playerStore.setVolume"
-                    />
-                  </div>
-
-                  <div class="d-flex justify-content-center px-3 py-1 on-top">
-                    <b-button
-                      v-longpress-tooltip
-                      title="Repeat"
-                      variant="transparent"
-                      class="m-0 px-2 py-0"
-                      :class="{ 'theme-primary': repeatActive }"
-                      @click.stop="toggleRepeat"
-                    >
-                      <Icon icon="repeat" />
-                    </b-button>
-                  </div>
-
-                  <div class="d-flex justify-content-center d-md-none px-3 py-1 on-top">
-                    <b-button
-                      v-longpress-tooltip
-                      variant="transparent"
-                      class="m-0 px-2 py-0"
-                      title="Like"
-                      @click.stop="toggleFavourite"
-                    >
-                      <Icon :icon="favouriteIcon" />
-                    </b-button>
-                  </div>
-
-                  <div v-if="track && track.replayGain" class="d-flex justify-content-center px-3 py-1 on-top">
-                    <b-button
-                      v-longpress-tooltip
-                      title="ReplayGain"
-                      variant="transparent"
-                      class="m-0 px-2 py-0"
-                      :class="{ 'theme-primary': replayGainMode !== ReplayGainMode.None }"
-                      @click.stop="toggleReplayGain"
-                    >
-                      <IconReplayGain v-if="replayGainMode === ReplayGainMode.None" />
-                      <Icon icon="music-note" color="var(--bs-primary)" v-else-if="replayGainMode === ReplayGainMode.Track" />
-                      <Icon icon="music-notes-beamed" color="var(--bs-primary)" v-else />
-                    </b-button>
-                  </div>
-
-                  <div class="d-flex justify-content-center px-3 py-1 on-top">
-                    <b-button
-                      v-longpress-tooltip
-                      title="Stereo width"
-                      variant="transparent"
-                      class="m-0 px-2 py-0"
-                      :class="{ 'theme-primary': stereoWidthEnabled }"
-                      @click.stop="toggleStereoWidth"
-                    >
-                      <Icon :icon="stereoWidthEnabled ? 'soundwave-circle-filled' : 'soundwave-circle'" />
-                    </b-button>
-                  </div>
-
-                  <div class="d-flex justify-content-center d-md-none px-3 py-1 on-top">
-                    <b-button
-                      v-longpress-tooltip
-                      variant="transparent"
-                      title="Previous track"
-                      @click.stop="back"
-                    >
-                      <Icon icon="skip-start" />
-                    </b-button>
-                  </div>
-
-                  <hr class="dropdown-divider">
-                  <div class="d-flex justify-content-center px-3 py-1 on-top">
-                    <b-button
-                      v-longpress-tooltip
-                      title="Track Info"
-                      variant="transparent"
-                      class="m-0 px-2 py-0"
-                      @click="openInfo"
-                    >
-                      <Icon icon="info" />
-                    </b-button>
-                  </div>
-                </OverflowMenu>
-
+                {{ artistLabel }}
+              </router-link>
+              <div v-else-if="artistLabel" class="player-artist">
+                {{ artistLabel }}
               </div>
             </div>
+          </template>
+        </div>
 
+        <!-- Center: Shuffle, Prev, Play/Pause, Next, Repeat -->
+        <div class="player-center">
+          <button
+            v-longpress-tooltip
+            type="button"
+            class="icon-btn"
+            :class="{ 'is-active': shuffleActive }"
+            aria-label="Shuffle"
+            title="Shuffle"
+            @click.stop="toggleShuffle"
+          >
+            <Icon icon="shuffle" />
+          </button>
+
+          <button
+            v-longpress-tooltip
+            type="button"
+            class="icon-btn"
+            aria-label="Previous track"
+            title="Previous track"
+            @click.stop="back"
+          >
+            <Icon icon="skip-start" />
+          </button>
+
+          <button
+            v-longpress-tooltip
+            type="button"
+            class="play-btn"
+            :aria-label="playTitle"
+            :title="playTitle"
+            @click.stop="playPause"
+          >
+            <Icon :icon="playIcon" />
+          </button>
+
+          <button
+            v-longpress-tooltip
+            type="button"
+            class="icon-btn"
+            aria-label="Next track"
+            title="Next track"
+            @click.stop="next"
+          >
+            <Icon icon="skip-end" />
+          </button>
+
+          <button
+            v-longpress-tooltip
+            type="button"
+            class="icon-btn"
+            :class="{
+              'is-active': repeatMode !== 'off',
+              'repeat-one': repeatMode === 'one'
+            }"
+            :aria-label="repeatTitle"
+            :title="repeatTitle"
+            @click.stop="toggleRepeat"
+          >
+            <Icon icon="repeat" />
+          </button>
+        </div>
+
+        <!-- Right: Time, Favourite, Volume, More actions -->
+        <div class="player-right">
+          <span class="player-time">{{ formattedTime }}</span>
+
+          <button
+            v-longpress-tooltip
+            type="button"
+            class="fav-btn"
+            :class="{ liked: isFavourite }"
+            aria-label="Like"
+            title="Like"
+            @click.stop="toggleFavourite"
+          >
+            <Icon :icon="favouriteIcon" />
+          </button>
+
+          <div ref="volumeWrapEl" class="volume-wrap">
+            <button
+              v-longpress-tooltip
+              type="button"
+              class="circle-btn"
+              aria-label="Volume"
+              title="Volume"
+              @click.stop="toggleVolumePopover"
+            >
+              <Icon :icon="volumeIcon" />
+            </button>
+
+            <div
+              v-if="volumeOpen"
+              class="volume-popover"
+              @click.stop
+            >
+              <button
+                type="button"
+                class="volume-mute-btn"
+                :aria-label="isMuted ? 'Unmute' : 'Mute'"
+                :title="isMuted ? 'Unmute' : 'Mute'"
+                @click.stop="toggleMute"
+              >
+                <Icon :icon="volumeIcon" />
+              </button>
+              <input
+                type="range"
+                min="0"
+                max="1"
+                step="0.01"
+                :value="playerStore.volume"
+                aria-label="Volume slider"
+                class="volume-range"
+                @input="onVolumeInput"
+              >
+              <span class="volume-value">{{ volumePercent }}%</span>
+            </div>
+          </div>
+
+          <div class="more-wrap">
+            <OverflowMenu direction="up" class="player-overflow-btn">
+              <TrackMenuItem icon="playlist" class="on-top" @click="goToQueue">
+                Queue
+              </TrackMenuItem>
+              <TrackMenuItem
+                v-if="track && track.albumId"
+                icon="albums"
+                class="on-top"
+                @click="onAlbumClick"
+              >
+                Go to Album
+              </TrackMenuItem>
+              <TrackMenuItem
+                v-if="track && track.artists && track.artists.length && track.artists[0].id"
+                icon="artists"
+                class="on-top"
+                @click="goToArtist"
+              >
+                Go to Artist
+              </TrackMenuItem>
+              <TrackMenuItem icon="info" class="on-top" @click="openInfo">
+                Track Info
+              </TrackMenuItem>
+              <hr class="dropdown-divider">
+              <TrackMenuItem
+                v-if="track && track.replayGain"
+                icon="music-note"
+                class="on-top"
+                @click="toggleReplayGain"
+              >
+                ReplayGain ({{ replayGainLabel }})
+              </TrackMenuItem>
+              <TrackMenuItem
+                :icon="stereoWidthEnabled ? 'soundwave-circle-filled' : 'soundwave-circle'"
+                class="on-top"
+                @click="toggleStereoWidth"
+              >
+                Stereo width {{ stereoWidthEnabled ? 'On' : 'Off' }}
+              </TrackMenuItem>
+            </OverflowMenu>
           </div>
         </div>
       </div>
@@ -279,13 +280,10 @@
 </template>
 
 <script>
-  import { defineComponent, watch, ref, computed, onBeforeUnmount } from 'vue'
+  import { defineComponent, watch, ref, computed, onMounted, onBeforeUnmount } from 'vue'
   import { ReplayGainMode } from './audio'
   import { useFavouriteStore } from '@/library/favourite/store'
   import { usePlayerStore } from '@/player/store'
-  import IconReplayGain from '@/shared/components/IconReplayGain.vue'
-  import Slider from '@vueform/slider'
-  import '@vueform/slider/themes/default.css'
   import { formatDuration } from '@/shared/utils'
   import { useRouter, useRoute } from 'vue-router'
   import TrackInfoDialog from '@/player/TrackInfoDialog.vue'
@@ -293,8 +291,6 @@
   export default defineComponent({
     name: 'Player',
     components: {
-      IconReplayGain: IconReplayGain,
-      Slider: Slider,
       TrackInfoDialog: TrackInfoDialog,
     },
     setup: function () {
@@ -303,10 +299,12 @@
       var playerStore = usePlayerStore()
       var favouriteStore = useFavouriteStore()
 
-      var progressSlider = ref(null)
-      var sliderValue = ref(0)
+      var progressBarEl = ref(null)
+      var volumeWrapEl = ref(null)
       var dragging = ref(false)
-      var tooltipTimer = ref(null)
+      var dragTime = ref(0)
+      var volumeOpen = ref(false)
+      var previousVolume = ref(1.0)
 
       var infoVisible = ref(false)
       var infoPressTimer = null
@@ -314,18 +312,6 @@
       var infoLongPressFired = false
       var INFO_LONG_PRESS_MS = 500
       var INFO_MOVE_TOLERANCE = 8
-
-      watch(
-        function () {
-          return playerStore.currentTime
-        },
-        function (current) {
-          if (!dragging.value) {
-            sliderValue.value = current
-          }
-        },
-        { immediate: true }
-      )
 
       var track = computed(function () {
         return playerStore.track
@@ -335,16 +321,90 @@
         return playerStore.isPlaying
       })
 
-      var repeatActive = computed(function () {
-        return playerStore.repeat
+      var shuffleActive = computed(function () {
+        return playerStore.shuffle
+      })
+
+      var repeatMode = computed(function () {
+        return playerStore.repeatMode || (playerStore.repeat ? 'all' : 'off')
+      })
+
+      var repeatTitle = computed(function () {
+        if (repeatMode.value === 'one') {
+          return 'Repeat: One'
+        }
+
+        if (repeatMode.value === 'all') {
+          return 'Repeat: All'
+        }
+
+        return 'Repeat: Off'
       })
 
       var replayGainMode = computed(function () {
         return playerStore.replayGainMode
       })
 
+      var replayGainLabel = computed(function () {
+        if (replayGainMode.value === ReplayGainMode.Track) {
+          return 'Track'
+        }
+
+        if (replayGainMode.value === ReplayGainMode.Album) {
+          return 'Album'
+        }
+
+        return 'Off'
+      })
+
       var stereoWidthEnabled = computed(function () {
         return playerStore.stereoWidthEnabled
+      })
+
+      var duration = computed(function () {
+        return Number(playerStore.duration || 0)
+      })
+
+      var displayTime = computed(function () {
+        if (dragging.value) {
+          return dragTime.value
+        }
+
+        return Number(playerStore.currentTime || 0)
+      })
+
+      var progressPercent = computed(function () {
+        if (duration.value <= 0) {
+          return 0
+        }
+
+        return Math.min(100, Math.max(0, (displayTime.value / duration.value) * 100))
+      })
+
+      var formattedTime = computed(function () {
+        return formatDuration(displayTime.value) + ' / ' + formatDuration(duration.value)
+      })
+
+      var artistLabel = computed(function () {
+        if (!track.value || !track.value.artists || !track.value.artists.length) {
+          return ''
+        }
+
+        return track.value.artists.map(function (a) {
+          return a.name
+        }).filter(Boolean).join(', ')
+      })
+
+      var isMuted = computed(function () {
+        return Number(playerStore.volume || 0) <= 0.001
+      })
+
+      var volumeIcon = computed(function () {
+        return isMuted.value ? 'mute' : 'volume'
+      })
+
+      var volumePercent = computed(function () {
+        return Math.round(Number(playerStore.volume || 0) * 100)
       })
 
       var isMobile = matchMedia('(pointer: coarse)').matches && navigator.maxTouchPoints > 0
@@ -414,27 +474,15 @@
       })
 
       var playIcon = computed(function () {
-        if (isPlaying.value) {
-          return 'pause'
-        }
-
-        return 'play'
+        return isPlaying.value ? 'pause' : 'play'
       })
 
       var favouriteIcon = computed(function () {
-        if (isFavourite.value) {
-          return 'heart-fill'
-        }
-
-        return 'heart'
+        return isFavourite.value ? 'heart-fill' : 'heart'
       })
 
       var playTitle = computed(function () {
-        if (isPlaying.value) {
-          return 'Pause'
-        }
-
-        return 'Play'
+        return isPlaying.value ? 'Pause' : 'Play'
       })
 
       var documentTitle = computed(function () {
@@ -458,34 +506,6 @@
         }).join(' • ')
       })
 
-      function showProgressTooltip() {
-        var root = null
-
-        if (progressSlider.value) {
-          root = progressSlider.value.$el
-        }
-
-        if (!root) {
-          return
-        }
-
-        var handle = root.querySelector('.slider-handle') || root.querySelector('[tabindex]')
-
-        if (!handle) {
-          return
-        }
-
-        handle.focus()
-
-        if (tooltipTimer.value) {
-          clearTimeout(tooltipTimer.value)
-        }
-
-        tooltipTimer.value = window.setTimeout(function () {
-          handle.blur()
-        }, 5000)
-      }
-
       watch(
         documentTitle,
         function (value) {
@@ -508,71 +528,116 @@
         }
       }
 
-      function focusSlider() {
-        var root = null
-        var element = null
-
-        if (progressSlider.value) {
-          root = progressSlider.value.$el
+      function goToArtist() {
+        if (!track.value || !track.value.artists || !track.value.artists.length) {
+          return
         }
 
-        if (root) {
-          element = root.querySelector('[tabindex]')
-        }
+        var artistId = track.value.artists[0].id
 
-        if (element) {
-          element.focus()
+        if (artistId) {
+          router.push({ name: 'artist', params: { id: artistId } })
         }
       }
 
-      function blurSlider() {
-        var root = null
-        var element = null
-
-        if (progressSlider.value) {
-          root = progressSlider.value.$el
-        }
-
-        if (root) {
-          element = root.querySelector('[tabindex]')
-        }
-
-        if (element) {
-          element.blur()
-        }
+      function goToQueue() {
+        router.push({ name: 'queue' })
       }
 
-      function onSliderDragStart() {
+      function seekFromClientX(clientX) {
+        if (!progressBarEl.value || duration.value <= 0) {
+          return 0
+        }
+
+        var rect = progressBarEl.value.getBoundingClientRect()
+
+        if (rect.width <= 0) {
+          return 0
+        }
+
+        var ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width))
+        return ratio * duration.value
+      }
+
+      function onProgressPointerDown(event) {
+        if (duration.value <= 0) {
+          return
+        }
+
         dragging.value = true
-        showProgressTooltip()
-      }
+        dragTime.value = seekFromClientX(event.clientX)
 
-      function onSliderDragEnd() {
-        dragging.value = false
-      }
-
-      function onSliderUpdate(value) {
-        playerStore.seek(value)
-        dragging.value = false
-      }
-
-      function formatter(value) {
-        return formatDuration(value) + ' / ' + formatDuration(playerStore.duration)
-      }
-
-      function onSliderClick(event) {
-        var sliderElement = null
-
-        if (progressSlider.value) {
-          sliderElement = progressSlider.value.$el
+        var onMove = function (moveEvent) {
+          dragTime.value = seekFromClientX(moveEvent.clientX)
         }
 
-        var target = sliderElement || event.currentTarget
-        var rect = target.getBoundingClientRect()
-        var ratio = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width))
+        var onUp = function (upEvent) {
+          window.removeEventListener('pointermove', onMove)
+          window.removeEventListener('pointerup', onUp)
+          window.removeEventListener('pointercancel', onUp)
 
-        playerStore.seek(ratio * playerStore.duration)
-        showProgressTooltip()
+          var finalTime = seekFromClientX(upEvent.clientX)
+          dragging.value = false
+          playerStore.seek(finalTime)
+        }
+
+        window.addEventListener('pointermove', onMove)
+        window.addEventListener('pointerup', onUp)
+        window.addEventListener('pointercancel', onUp)
+      }
+
+      function onProgressKeyDown(event) {
+        if (duration.value <= 0) {
+          return
+        }
+
+        var step = 5
+
+        if (event.key === 'ArrowRight') {
+          event.preventDefault()
+          playerStore.seek(Math.min(duration.value, displayTime.value + step))
+        } else if (event.key === 'ArrowLeft') {
+          event.preventDefault()
+          playerStore.seek(Math.max(0, displayTime.value - step))
+        } else if (event.key === 'Home') {
+          event.preventDefault()
+          playerStore.seek(0)
+        } else if (event.key === 'End') {
+          event.preventDefault()
+          playerStore.seek(duration.value)
+        }
+      }
+
+      function toggleVolumePopover() {
+        volumeOpen.value = !volumeOpen.value
+      }
+
+      function onVolumeInput(event) {
+        var val = Number(event.target.value)
+
+        if (Number.isFinite(val)) {
+          if (val > 0) {
+            previousVolume.value = val
+          }
+
+          playerStore.setVolume(val)
+        }
+      }
+
+      function toggleMute() {
+        if (isMuted.value) {
+          var restore = previousVolume.value > 0.05 ? previousVolume.value : 0.8
+          playerStore.setVolume(restore)
+        } else {
+          previousVolume.value = Number(playerStore.volume || 1)
+          playerStore.setVolume(0)
+        }
+      }
+
+      function onDocumentClick(event) {
+        if (volumeOpen.value && volumeWrapEl.value && !volumeWrapEl.value.contains(event.target)) {
+          volumeOpen.value = false
+        }
       }
 
       function playPause() {
@@ -585,6 +650,10 @@
 
       function back() {
         playerStore.back()
+      }
+
+      function toggleShuffle() {
+        playerStore.toggleShuffle()
       }
 
       function toggleReplayGain() {
@@ -611,7 +680,7 @@
         }
 
         return !!target.closest(
-          'button, a, input, textarea, select, .playback-slider, .volume-slider, .overflow-menu-wrap, .slider-click-zone, .btn-close'
+          'button, a, input, textarea, select, .player-progress-bar, .volume-wrap, .more-wrap, .overflow-menu-wrap, .btn-close'
         )
       }
 
@@ -729,29 +798,39 @@
         event.stopPropagation()
       }
 
-      onBeforeUnmount(function () {
-        if (tooltipTimer.value) {
-          clearTimeout(tooltipTimer.value)
-        }
+      onMounted(function () {
+        document.addEventListener('click', onDocumentClick)
+      })
 
+      onBeforeUnmount(function () {
+        document.removeEventListener('click', onDocumentClick)
         clearPreviewTimer()
         clearInfoPress()
       })
 
       return {
-        ReplayGainMode: ReplayGainMode,
         playerStore: playerStore,
-        sliderValue: sliderValue,
-        dragging: dragging,
+        progressBarEl: progressBarEl,
+        volumeWrapEl: volumeWrapEl,
         track: track,
-        isPlaying: isPlaying,
-        repeatActive: repeatActive,
-        replayGainMode: replayGainMode,
+        artistLabel: artistLabel,
+        duration: duration,
+        displayTime: displayTime,
+        progressPercent: progressPercent,
+        formattedTime: formattedTime,
+        shuffleActive: shuffleActive,
+        repeatMode: repeatMode,
+        repeatTitle: repeatTitle,
+        replayGainLabel: replayGainLabel,
         stereoWidthEnabled: stereoWidthEnabled,
         isFavourite: isFavourite,
         playIcon: playIcon,
         favouriteIcon: favouriteIcon,
         playTitle: playTitle,
+        volumeOpen: volumeOpen,
+        isMuted: isMuted,
+        volumeIcon: volumeIcon,
+        volumePercent: volumePercent,
         infoVisible: infoVisible,
         openInfo: openInfo,
         onInfoContextMenu: onInfoContextMenu,
@@ -762,23 +841,23 @@
         onInfoTouchMove: onInfoTouchMove,
         onInfoTouchEnd: onInfoTouchEnd,
         onInfoClickCapture: onInfoClickCapture,
-        progressSlider: progressSlider,
         coverEl: coverEl,
         previewVisible: previewVisible,
         previewStyle: previewStyle,
         showPreview: showPreview,
         hidePreview: hidePreview,
-        focusSlider: focusSlider,
-        blurSlider: blurSlider,
         onAlbumClick: onAlbumClick,
-        onSliderDragStart: onSliderDragStart,
-        onSliderDragEnd: onSliderDragEnd,
-        onSliderUpdate: onSliderUpdate,
-        onSliderClick: onSliderClick,
-        formatter: formatter,
+        goToArtist: goToArtist,
+        goToQueue: goToQueue,
+        onProgressPointerDown: onProgressPointerDown,
+        onProgressKeyDown: onProgressKeyDown,
+        toggleVolumePopover: toggleVolumePopover,
+        onVolumeInput: onVolumeInput,
+        toggleMute: toggleMute,
         playPause: playPause,
         next: next,
         back: back,
+        toggleShuffle: toggleShuffle,
         toggleReplayGain: toggleReplayGain,
         toggleStereoWidth: toggleStereoWidth,
         toggleRepeat: toggleRepeat,
@@ -797,87 +876,357 @@
     z-index: 1000;
     height: 0;
     max-height: 0;
-    transition: max-height 0.5s;
-    background: var(--theme-elevation-0);
+    transition: max-height 0.35s ease;
+    background: transparent;
+    pointer-events: none;
   }
 
   .player.visible {
     height: auto;
-    max-height: 115px;
+    max-height: 140px;
+    pointer-events: auto;
   }
 
-  /* Main layout */
-  .player-row {
-    display: flex;
-    align-items: center;
+  .player-shape {
     width: 100%;
-    min-height: 58px;
-    padding: 0;
+    background: var(--theme-elevation-1, #242424);
+    border-top: 1px solid var(--theme-border, rgba(255, 255, 255, 0.08));
+    box-shadow: 0 -4px 20px rgba(0, 0, 0, 0.45);
+    overflow: visible;
   }
 
-  /* Track area grows */
-  .track-col {
-    flex: 1 1 auto;
-    min-width: 0;
-    display: flex;
-    align-items: center;
+  /* Thin interactive progress bar at the top */
+  .player-progress-bar {
+    position: relative;
+    width: 100%;
+    height: 3px;
+    background: rgba(255, 255, 255, 0.12);
+    cursor: pointer;
+    transition: height 0.12s ease;
+    outline: none;
   }
 
-  .track-col > div:last-child {
-    flex: 1;
-    min-width: 0;
+  .player-progress-bar:hover,
+  .player-progress-bar:focus-visible {
+    height: 5px;
   }
 
-  /* Transport */
-  .play-controls {
-    flex: 0 0 auto;
-    height: 58px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-wrap: nowrap;
-    gap: 0.4rem;
-  }
-
-  /* Right side controls */
-  .right-controls {
-    flex: 0 0 auto;
-    height: 58px;
-    display: flex;
-    align-items: center;
-    margin-left: auto;
-  }
-
-  .right-controls > div {
+  .player-progress-fill {
     height: 100%;
-    display: flex;
-    align-items: center;
+    width: 0%;
+    background: var(--theme-text, #e5e5e5);
+    position: relative;
+    transition: width 0.1s linear;
   }
 
-  /* Cover */
+  .player-progress-bar:hover .player-progress-fill::after,
+  .player-progress-bar:focus-visible .player-progress-fill::after {
+    content: "";
+    position: absolute;
+    right: -5px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: #ffffff;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+  }
+
+  /* 3-column grid layout */
+  .player-bar {
+    height: 68px;
+    padding: 0 16px;
+    display: grid;
+    grid-template-columns: minmax(180px, 1fr) auto minmax(180px, 1fr);
+    align-items: center;
+    gap: 16px;
+  }
+
+  /* Left: Cover, Title, Artist */
+  .player-left {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-width: 0;
+  }
+
+  .player-cover-wrap {
+    flex-shrink: 0;
+  }
+
+  .player-cover-wrap.clickable {
+    cursor: pointer;
+  }
+
   .player-cover {
     display: block;
-    width: 56px;
-    height: 56px;
+    width: 66px;
+    height: 40px;
+    border-radius: 2px;
     object-fit: cover;
-    border-radius: var(--theme-radius-sm);
-    flex-shrink: 0;
-    margin: 10px;
-    /* keep long press from opening the native image menu / selection */
+    background: var(--theme-elevation-0, #141414);
+    border: 1px solid var(--theme-border, rgba(255, 255, 255, 0.08));
     -webkit-touch-callout: none;
     -webkit-user-select: none;
     user-select: none;
     -webkit-user-drag: none;
   }
 
+  .player-track-meta {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .player-title {
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--theme-text, #f5f5f5);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .player-artist {
+    font-size: 13px;
+    color: var(--theme-text-muted, #a0a0a0);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .player-link {
+    text-decoration: none;
+    transition: color 0.15s ease;
+  }
+
+  .player-link:hover {
+    color: var(--bs-primary);
+  }
+
+  /* Center: Transport */
+  .player-center {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 18px;
+  }
+
+  .icon-btn {
+    background: transparent;
+    border: none;
+    color: var(--theme-text, #f5f5f5);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    font-size: 18px;
+    transition: background 0.15s, color 0.15s, transform 0.1s;
+    position: relative;
+    padding: 0;
+  }
+
+  .icon-btn:hover {
+    background: rgba(255, 255, 255, 0.08);
+  }
+
+  .icon-btn:active {
+    transform: scale(0.94);
+  }
+
+  .icon-btn.is-active {
+    color: var(--bs-primary, #60a5fa);
+  }
+
+  .icon-btn.is-active::after {
+    content: "";
+    position: absolute;
+    bottom: 2px;
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: var(--bs-primary, #60a5fa);
+  }
+
+  .icon-btn.repeat-one::before {
+    content: "1";
+    position: absolute;
+    font-size: 9px;
+    font-weight: 700;
+    color: var(--bs-primary, #60a5fa);
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+  }
+
+  .play-btn {
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    border: none;
+    background: var(--theme-elevation-2, #363636);
+    color: var(--theme-text, #f5f5f5);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 20px;
+    transition: background 0.15s, transform 0.1s;
+    padding: 0;
+  }
+
+  .play-btn:hover {
+    background: var(--theme-border-strong, #454545);
+  }
+
+  .play-btn:active {
+    transform: scale(0.95);
+  }
+
+  /* Right: Time, Fav, Volume, More */
+  .player-right {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px;
+    position: relative;
+  }
+
+  .player-time {
+    font-size: 13px;
+    color: var(--theme-text-muted, #a0a0a0);
+    font-variant-numeric: tabular-nums;
+    margin-right: 6px;
+    white-space: nowrap;
+  }
+
+  .fav-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 6px;
+    background: transparent;
+    border: none;
+    color: var(--theme-text, #f5f5f5);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 18px;
+    padding: 0;
+    transition: background 0.15s, color 0.15s;
+  }
+
+  .fav-btn:hover {
+    background: rgba(255, 255, 255, 0.08);
+  }
+
+  .fav-btn.liked {
+    color: #ef4444;
+  }
+
+  .circle-btn {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    border: none;
+    background: var(--theme-elevation-2, #363636);
+    color: var(--theme-text, #f5f5f5);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 17px;
+    padding: 0;
+    transition: background 0.15s, transform 0.1s;
+  }
+
+  .circle-btn:hover {
+    background: var(--theme-border-strong, #454545);
+  }
+
+  .circle-btn:active {
+    transform: scale(0.95);
+  }
+
+  .volume-wrap,
+  .more-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .volume-popover {
+    position: absolute;
+    bottom: calc(100% + 12px);
+    right: 0;
+    background: var(--theme-elevation-1, #2a2a2a);
+    border: 1px solid var(--theme-border-strong, rgba(255, 255, 255, 0.16));
+    border-radius: 10px;
+    padding: 10px 12px;
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 180px;
+    z-index: 1050;
+  }
+
+  .volume-mute-btn {
+    background: transparent;
+    border: none;
+    color: var(--theme-text, #f5f5f5);
+    cursor: pointer;
+    padding: 2px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 16px;
+  }
+
+  .volume-range {
+    flex: 1;
+    accent-color: var(--bs-primary, #ffffff);
+    cursor: pointer;
+  }
+
+  .volume-value {
+    font-size: 12px;
+    color: var(--theme-text-muted, #a0a0a0);
+    width: 34px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+
+  :deep(.player-overflow-btn .btn) {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    background: var(--theme-elevation-2, #363636);
+    color: var(--theme-text, #f5f5f5);
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  :deep(.player-overflow-btn .btn:hover) {
+    background: var(--theme-border-strong, #454545);
+    color: var(--theme-text, #f5f5f5);
+  }
+
   /* Cover hover preview (teleported to body) */
   .cover-preview {
     position: fixed;
-    z-index: 2000; /* above .player (1000) */
+    z-index: 2000;
     object-fit: cover;
     border-radius: var(--theme-radius-md);
     box-shadow: var(--theme-shadow-2);
-    pointer-events: none; /* prevents hover flicker */
+    pointer-events: none;
   }
 
   .cover-preview-enter-active,
@@ -891,170 +1240,27 @@
     transform: translateY(6px) scale(0.97);
   }
 
-  /* Buttons */
-  .player .btn {
-    --bs-btn-font-size: 1.3rem;
-    color: var(--theme-text);
-
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    line-height: 1;
-  }
-
-  .player .btn-play {
-    --bs-btn-font-size: 2.5rem;
-    width: 48px;
-    height: 48px;
-    padding: 0;
-    flex: 0 0 auto;
-  }
-
-  .player .btn-skip {
-    --bs-btn-font-size: 1.6rem;
-    width: 40px;
-    height: 40px;
-    padding: 0;
-    flex: 0 0 auto;
-  }
-
-  .player .btn:hover {
-    color: var(--bs-primary);
-  }
-
-  .player .btn:active {
-    color: var(--bs-primary);
-  }
-
-  /* Player background */
-  .player-shape {
-    margin: 5px;
-    background: var(--theme-elevation-1);
-    border-radius: var(--theme-radius-md);
-    border: 1px solid var(--theme-border);
-    box-shadow: var(--theme-shadow-2);
-    overflow: hidden;
-  }
-
-  /* Progress slider
-     Horizontal padding (10px) matches .player-cover's margin, so the
-     slider bar's left edge lines up with the cover's left edge. */
-  .slider-click-zone {
-    position: relative;
-    box-sizing: border-box;
-    padding: 15px 15px 5px;
-    cursor: pointer;
-    background: transparent !important;
-  }
-
-  .slider-click-zone .real-slider {
-    pointer-events: none;
-  }
-
-  .slider-click-zone .real-slider * {
-    pointer-events: auto;
-  }
-
-  .playback-slider {
-    --slider-connect-bg: var(--bs-primary);
-    --slider-bg: var(--theme-elevation-2);
-    --slider-handle-bg: var(--bs-primary);
-    --slider-tooltip-bg: var(--bs-primary);
-    --slider-handle-ring-color: transparent;
-    margin: 0 !important;
-    background: transparent;
-  }
-
-  .playback-slider:hover {
-    --slider-handle-bg: var(--bs-primary);
-  }
-
-  .playback-slider *:focus {
-    outline: none !important;
-    caret-color: transparent !important;
-  }
-
-  /* Volume */
-  .volume-slider {
-    --slider-connect-bg: var(--bs-primary);
-    --slider-bg: var(--theme-elevation-2);
-    --slider-handle-bg: var(--bs-primary);
-    --slider-handle-ring-color: transparent;
-    width: 4px !important;
-    height: 120px !important;
-    margin: auto;
-  }
-
-  .player-text-wrap {
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: normal;
-    word-break: break-word;
-    line-height: 1.25em;
-    max-height: 2.5em; /* 1.25em * 2 lines */
-  }
-
-  .player-link {
-    color: var(--theme-text);
-    text-decoration: none;
-    transition: color 0.15s ease;
-  }
-
-  .player-link:hover {
-    color: var(--bs-primary);
-  }
-
-  .play-controls,
-  .right-controls {
-    align-items: center;
-  }
-
   /* Mobile */
-  @media(max-width:768px) {
-
+  @media (max-width: 768px) {
     .player {
-      font-size: 0.8rem;
       bottom: var(--mobile-nav-height);
     }
 
-    .player.visible {
-      max-height: 110px;
+    .player-bar {
+      grid-template-columns: 1fr auto;
+      height: auto;
+      padding: 10px 12px;
+      gap: 10px;
     }
 
-    .player-row {
-      min-height: 55px;
+    .player-center {
+      grid-column: 1 / -1;
+      order: 3;
+      gap: 14px;
     }
 
-    .play-controls,
-    .right-controls {
-      height: 55px;
-    }
-
-    .player .btn-skip {
-      --bs-btn-font-size: 1.4rem;
-      width: 36px;
-      height: 36px;
-    }
-
-    .player .btn-play {
-      --bs-btn-font-size: 2.2rem;
-      width: 44px;
-      height: 44px;
-    }
-
-    .player .btn:hover {
-      color: var(--theme-text);
-    }
-
-    .player .btn:active {
-      color: var(--bs-primary);
-    }
-
-    .right-controls {
-      padding-right: 2px;
+    .player-time {
+      display: none;
     }
   }
 </style>

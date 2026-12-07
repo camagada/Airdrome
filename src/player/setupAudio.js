@@ -240,6 +240,11 @@ export async function setupAudio(playerStore, mainStore) {
       endSession(reportedDurationMs || lastPositionMs)
     }
 
+    if (playerStore.repeatMode === 'one') {
+      playerStore.seek(0)
+      return playerStore.play()
+    }
+
     if (playerStore.hasNext || playerStore.repeat) {
       return playerStore.next(false)
     }
