@@ -23,13 +23,15 @@ export var urlMethods = {
 
   /**
    * @param {Object} item
+   * @param {number} [size]
    * @returns {string|undefined}
    */
-  getCoverArtUrl: function(item) {
+  getCoverArtUrl: function(item, size) {
     if (!item.coverArt) {
       return undefined
     }
 
+    var artSize = size != null ? size : 300
     var server = this.auth.server
     var urlParams = this.auth.urlParams
 
@@ -38,7 +40,7 @@ export var urlMethods = {
       '&v=1.16.1' +
       '&' + urlParams +
       '&c=' + this.clientName +
-      '&size=300'
+      '&size=' + artSize
   },
 
   /**

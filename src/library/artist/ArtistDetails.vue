@@ -1,7 +1,13 @@
 <template>
   <div v-if="artist" class="main-content">
-    <div class="header-wrapper">
-      <Header :image="artist.image" :hover="'Play/Pause'" class="cursor-pointer can-select" @click="shuffleNow">
+    <div class="header-wrapper header-wrapper--hero">
+      <Header
+        variant="hero"
+        :image="heroImage"
+        :hover="'Play/Pause'"
+        class="cursor-pointer can-select"
+        @click="shuffleNow"
+      >
         <div class="header-title-wrapper">
           <div class="header-title">
             {{ artist.name }}
@@ -55,7 +61,7 @@
         </div>
       </Header>
     </div>
-    <div class="content-wrapper">
+    <div class="content-wrapper content-wrapper--hero">
       <template v-if="artist.topTracks.length > 0">
         <div class="d-flex justify-content-between mt-3 mb-2">
           <div class="d-inline-flex align-items-center">
@@ -127,6 +133,7 @@
   import { longPressTooltip } from '@/shared/tooltips'
   import { useLoader } from '@/shared/loader'
   import { getArtistListenBrainzUrl } from '@/shared/musicbrainz'
+  import { pickArtistHeroImage } from '@/shared/catalogHelpers'
 
   export default defineComponent({
     components: {
@@ -160,6 +167,10 @@
 
       /** MusicBrainz / ListenBrainz URL displayed in the header. */
       var listenBrainzUrl = ref(null)
+
+      var heroImage = computed(function () {
+        return pickArtistHeroImage(artist.value, 1000)
+      })
 
       var isFavourite = computed(function () {
         return favouriteStore.get('artist', props.id)
@@ -314,6 +325,7 @@
         playlistStore: playlistStore,
         playerStore: playerStore,
         artist: artist,
+        heroImage: heroImage,
         isFavourite: isFavourite,
         favouriteIcon: favouriteIcon,
         playNow: playNow,

@@ -56,6 +56,10 @@
   padding-bottom: 1rem;
 }
 
+.content-wrapper--hero {
+  margin-top: 0;
+}
+
 .section-wrapper {
   max-width: 100%;
   position: relative;
@@ -70,6 +74,19 @@
   background: var(--theme-elevation-1);
   border-bottom: 1px solid var(--theme-border);
   overflow: visible;
+}
+
+.header-wrapper--hero {
+  position: relative;
+  background: transparent;
+  border-bottom: none;
+  overflow: hidden;
+}
+
+.header-wrapper--hero .header-title,
+.header-wrapper--hero .header-info-one,
+.header-wrapper--hero .header-info-two {
+  max-width: 100%;
 }
 
 .header-title-wrapper {

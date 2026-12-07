@@ -499,7 +499,7 @@ export function matchDeezerArtistImage(artistName, deezerResults) {
     }
 
     if (normalizeArtistName(item.name) === target) {
-      var url = item.picture_big || item.picture_medium || ''
+      var url = item.picture_xl || item.picture_big || item.picture_medium || ''
 
       if (url) {
         return url
@@ -568,4 +568,73 @@ export function resolveArtistImage(artist, artistImagesMap, enabled) {
   }
 
   return artist.image
+}
+
+/**
+ * Upgrade the `size=` query parameter on a Subsonic `getCoverArt` URL.
+ * External URLs (e.g. Deezer) are returned unchanged.
+ *
+ * @param {string|null|undefined} url
+ * @param {number} size
+ * @returns {string|null|undefined}
+ */
+export function withCoverArtSize(url, size) {
+  if (!url || !size) {
+    return url
+  }
+
+  if (url.indexOf('/rest/getCoverArt') === -1) {
+    return url
+  }
+
+  if (/([?&])size=\d+/.test(url)) {
+    return url.replace(/([?&])size=\d+/, '$1size=' + size)
+  }
+
+  return url + (url.indexOf('?') === -1 ? '?' : '&') + 'size=' + size
+}
+
+/**
+ * Pick the best hero banner image for an artist: `artist.image` first,
+ * falling back to the most recent album cover in `artist.albums`.
+ *
+ * @param {Object|null|undefined} artist
+ * @param {number} [heroSize]
+ * @returns {string|null}
+ */
+export function pickArtistHeroImage(artist, heroSize) {
+  if (!artist) {
+    return null
+  }
+
+  var size = heroSize != null ? heroSize : 1000
+
+  if (artist.image) {
+    return withCoverArtSize(artist.image, size)
+  }
+
+  var albums = Array.isArray(artist.albums) ? artist.albums : []
+  var bestAlbum = null
+  var bestYear = -1
+
+  for (var i = 0; i < albums.length; i++) {
+    var album = albums[i]
+
+    if (!album || !album.image) {
+      continue
+    }
+
+    var year = Number(album.year || 0)
+
+    if (!bestAlbum || year > bestYear) {
+      bestAlbum = album
+      bestYear = year
+    }
+  }
+
+  if (bestAlbum) {
+    return withCoverArtSize(bestAlbum.image, size)
+  }
+
+  return null
 }

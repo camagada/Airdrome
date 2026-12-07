@@ -17,7 +17,9 @@ import {
   matchDeezerArtistImage,
   shouldSkipArtistImageLookup,
   DEFAULT_NOT_FOUND_TTL_MS,
-  resolveArtistImage
+  resolveArtistImage,
+  withCoverArtSize,
+  pickArtistHeroImage
 } from '../src/shared/catalogHelpers.js'
 import { computeVirtualRange } from '../src/shared/useVirtualWindow.js'
 import {
@@ -226,15 +228,26 @@ test('shouldRunAutoSync respects 24h cooldown and handles missing timestamps', f
   assert.equal(shouldRunAutoSync(now - 10000, now, 10000), true)
 })
 
-test('matchDeezerArtistImage matches normalized names and prefers picture_big', function() {
+test('matchDeezerArtistImage matches normalized names and prefers picture_xl then picture_big', function() {
   assert.equal(normalizeArtistName('Björk & Ólafur'), 'bjork olafur')
 
   var results = [
-    { name: 'Someone Else', picture_big: 'https://cdn/other.jpg' },
-    { name: 'Björk', picture_medium: 'https://cdn/med.jpg', picture_big: 'https://cdn/big.jpg' }
+    { name: 'Someone Else', picture_xl: 'https://cdn/other.jpg' },
+    {
+      name: 'Björk',
+      picture_medium: 'https://cdn/med.jpg',
+      picture_big: 'https://cdn/big.jpg',
+      picture_xl: 'https://cdn/xl.jpg'
+    },
+    {
+      name: 'Massive Attack',
+      picture_medium: 'https://cdn/ma-med.jpg',
+      picture_big: 'https://cdn/ma-big.jpg'
+    }
   ]
 
-  assert.equal(matchDeezerArtistImage('bjork', results), 'https://cdn/big.jpg')
+  assert.equal(matchDeezerArtistImage('bjork', results), 'https://cdn/xl.jpg')
+  assert.equal(matchDeezerArtistImage('massive attack', results), 'https://cdn/ma-big.jpg')
   assert.equal(matchDeezerArtistImage('Unknown Band', results), null)
 })
 
@@ -321,4 +334,41 @@ test('shouldRevalidateCachedImage enforces 7-day TTL via Date header or memory m
     shouldRevalidateCachedImage(null, now - DEFAULT_IMAGE_REVALIDATE_TTL_MS, now),
     true
   )
+})
+
+test('withCoverArtSize upgrades Subsonic size parameter and preserves external URLs', function() {
+  assert.equal(
+    withCoverArtSize('https://nav.example/rest/getCoverArt?id=123&size=300', 1000),
+    'https://nav.example/rest/getCoverArt?id=123&size=1000'
+  )
+  assert.equal(
+    withCoverArtSize('https://cdn-images.dzcdn.net/images/artist/abc/1000x1000.jpg', 1000),
+    'https://cdn-images.dzcdn.net/images/artist/abc/1000x1000.jpg'
+  )
+  assert.equal(withCoverArtSize(null, 1000), null)
+})
+
+test('pickArtistHeroImage uses artist.image or falls back to most recent album cover', function() {
+  assert.equal(
+    pickArtistHeroImage({
+      image: 'https://nav.example/rest/getCoverArt?id=ar1&size=300',
+      albums: [{ year: 2020, image: 'https://nav.example/rest/getCoverArt?id=al1&size=300' }]
+    }, 1000),
+    'https://nav.example/rest/getCoverArt?id=ar1&size=1000'
+  )
+
+  assert.equal(
+    pickArtistHeroImage({
+      image: null,
+      albums: [
+        { year: 1998, image: 'https://nav.example/rest/getCoverArt?id=old&size=300' },
+        { year: 2022, image: 'https://nav.example/rest/getCoverArt?id=new&size=300' },
+        { year: 2024, image: undefined }
+      ]
+    }, 1000),
+    'https://nav.example/rest/getCoverArt?id=new&size=1000'
+  )
+
+  assert.equal(pickArtistHeroImage({ image: null, albums: [] }, 1000), null)
+  assert.equal(pickArtistHeroImage(null, 1000), null)
 })
