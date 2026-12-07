@@ -35,20 +35,23 @@
       <th class="col-cachestatus" />
     </BaseTableHead>
 
-    <tbody>
+    <tbody ref="tbodyRef">
+      <tr v-if="topPadding > 0" class="virtual-spacer" aria-hidden="true">
+        <td :colspan="6" :style="{ height: topPadding + 'px', padding: 0, border: 'none' }" />
+      </tr>
       <tr
-        v-for="(item, index) in tracks"
-        :key="item.id || index"
-        :class="{ active: isActive(item, index) }"
+        v-for="entry in visibleEntries"
+        :key="entry.item.id || entry.index"
+        :class="{ active: isActive(entry.item, entry.index) }"
         draggable="true"
-        @dragstart="dragstart(item, $event)"
-        @mousedown="rowMenu.onMouseDown(rowKey(item, index), $event)"
+        @dragstart="dragstart(entry.item, $event)"
+        @mousedown="rowMenu.onMouseDown(rowKey(entry.item, entry.index), $event)"
         @mousemove="rowMenu.onMouseMove"
         @mouseup="rowMenu.onMouseUp"
         @mouseleave="rowMenu.onMouseUp"
-        @click="onRowClick(index)"
-        @contextmenu.prevent="rowMenu.onContextMenu(rowKey(item, index), $event)"
-        @touchstart="rowMenu.onTouchStart(rowKey(item, index), $event)"
+        @click="onRowClick(entry.index)"
+        @contextmenu.prevent="rowMenu.onContextMenu(rowKey(entry.item, entry.index), $event)"
+        @touchstart="rowMenu.onTouchStart(rowKey(entry.item, entry.index), $event)"
         @touchend="rowMenu.onTouchEnd"
         @touchmove="rowMenu.onTouchMove"
       >
@@ -56,40 +59,44 @@
           <input
             type="checkbox"
             class="form-check-input"
-            :checked="selected.indexOf(index) !== -1"
-            :aria-label="'Select track ' + (index + 1 + indexOffset)"
-            @change="$emit('toggle-select', index)"
+            :checked="selected.indexOf(entry.index) !== -1"
+            :aria-label="'Select track ' + (entry.index + 1 + indexOffset)"
+            @change="$emit('toggle-select', entry.index)"
           >
         </td>
         <CellTrackNumber
           v-else
-          :active="isActive(item, index) && isPlaying"
-          :track-number="index + 1 + indexOffset"
+          :active="isActive(entry.item, entry.index) && isPlaying"
+          :track-number="entry.index + 1 + indexOffset"
         />
-        <CellTitle :track="item" :show-image="showImage" />
-        <CellArtist v-if="!noArtist" :track="item" />
-        <CellAlbum v-if="!noAlbum" :track="item" />
-        <CellDuration v-if="!noDuration" :track="item" />
-        <CellCacheStatus :track="item" />
+        <CellTitle :track="entry.item" :show-image="showImage" />
+        <CellArtist v-if="!noArtist" :track="entry.item" />
+        <CellAlbum v-if="!noAlbum" :track="entry.item" />
+        <CellDuration v-if="!noDuration" :track="entry.item" />
+        <CellCacheStatus :track="entry.item" />
 
         <RowActionsMenu
-          :ref="rowMenu.menuRefFor(rowKey(item, index))"
-          :track="item"
+          :ref="rowMenu.menuRefFor(rowKey(entry.item, entry.index))"
+          :track="entry.item"
           :is-playlist-view="isPlaylistView"
-          @remove="$emit('remove-track', index)"
+          @remove="$emit('remove-track', entry.index)"
         >
-          <slot name="actions" :index="index" :item="item" />
+          <slot name="actions" :index="entry.index" :item="entry.item" />
         </RowActionsMenu>
+      </tr>
+      <tr v-if="bottomPadding > 0" class="virtual-spacer" aria-hidden="true">
+        <td :colspan="6" :style="{ height: bottomPadding + 'px', padding: 0, border: 'none' }" />
       </tr>
     </tbody>
   </BaseTable>
 </template>
 
 <script>
-  import { defineComponent, watch, computed } from 'vue'
+  import { defineComponent, watch, computed, ref } from 'vue'
   import { usePlayerStore } from '@/player/store'
   import { useCacheStore } from '@/shared/cache'
   import { useRowMenu } from '@/shared/useRowMenu'
+  import { useVirtualWindow } from '@/shared/useVirtualWindow'
 
   import BaseTable from '@/library/track/BaseTable.vue'
   import BaseTableHead from '@/library/track/BaseTableHead.vue'
@@ -153,6 +160,19 @@
       var playerStore = usePlayerStore()
       var cacheStore = useCacheStore()
       var rowMenu = useRowMenu()
+      var tbodyRef = ref(null)
+
+      var virtualWindow = useVirtualWindow({
+        getItems: function () {
+          return props.tracks
+        },
+        getContainer: function () {
+          return tbodyRef.value
+        },
+        defaultRowHeight: 48,
+        overscanRows: 8,
+        threshold: 60
+      })
 
       // Resolve cache status for the whole list in one pass instead of two
       // async lookups per row.
@@ -253,6 +273,10 @@
       return {
         playerStore: playerStore,
         rowMenu: rowMenu,
+        tbodyRef: tbodyRef,
+        visibleEntries: virtualWindow.visibleEntries,
+        topPadding: virtualWindow.topPadding,
+        bottomPadding: virtualWindow.bottomPadding,
         rowKey: rowKey,
         isActive: isActive,
         handlePlay: handlePlay,

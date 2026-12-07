@@ -1,0 +1,189 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+
+import {
+  extractGenreKeys,
+  buildCompactGenre,
+  buildCompactArtist,
+  buildCompactAlbum,
+  buildCompactTrack,
+  diffAlbumsForSync,
+  sortAndSliceAlbumsLocal,
+  aggregateArtistsByGenre,
+  searchCatalogLocal
+} from '../src/shared/catalogHelpers.js'
+import { computeVirtualRange } from '../src/shared/useVirtualWindow.js'
+import { parseEnvFile } from '../scripts/sync-catalog.mjs'
+
+test('extractGenreKeys extracts unique genres from genres array or string', function() {
+  assert.deepEqual(
+    extractGenreKeys({ genres: [{ name: 'Rock' }, { name: 'Indie' }, { name: 'Rock' }] }),
+    ['Rock', 'Indie']
+  )
+  assert.deepEqual(extractGenreKeys({ genre: 'Jazz' }), ['Jazz'])
+  assert.deepEqual(extractGenreKeys({}), [])
+})
+
+test('compact builders normalize Subsonic entities without auth URLs', function() {
+  var genre = buildCompactGenre({ value: 'Electronic', albumCount: 42, songCount: 380 })
+  assert.deepEqual(genre, { value: 'Electronic', albumCount: 42, songCount: 380 })
+
+  var artist = buildCompactArtist({ id: 'ar1', name: 'Boards of Canada', albumCount: 6, coverArt: 'ar-1', starred: true })
+  assert.equal(artist.id, 'ar1')
+  assert.equal(artist.starred, true)
+  assert.equal(artist.coverArt, 'ar-1')
+
+  var album = buildCompactAlbum({
+    id: 'al1',
+    name: 'Geogaddi',
+    artist: 'Boards of Canada',
+    artistId: 'ar1',
+    year: 2002,
+    created: '2024-01-10T00:00:00Z',
+    songCount: 23,
+    genres: [{ name: 'IDM' }, { name: 'Ambient' }]
+  }, true)
+
+  assert.equal(album.id, 'al1')
+  assert.deepEqual(album.genreKeys, ['IDM', 'Ambient'])
+  assert.equal(album.hasTracks, true)
+  assert.equal(album.songCount, 23)
+
+  var track = buildCompactTrack({
+    id: 'tr1',
+    title: 'Music Is Math',
+    duration: 321,
+    track: 2,
+    album: 'Geogaddi',
+    albumId: 'al1',
+    artist: 'Boards of Canada',
+    artistId: 'ar1',
+    replayGain: { trackGain: -5.1, albumGain: -4.8, trackPeak: 0.95, albumPeak: 0.98 }
+  })
+
+  assert.equal(track.id, 'tr1')
+  assert.equal(track.albumId, 'al1')
+  assert.equal(track.url, undefined)
+  assert.deepEqual(track.replayGain, { trackGain: -5.1, albumGain: -4.8, trackPeak: 0.95, albumPeak: 0.98 })
+})
+
+test('diffAlbumsForSync identifies new, modified, missing-tracks and unchanged albums', function() {
+  var localMap = new Map([
+    ['a1', { id: 'a1', songCount: 10, created: '2024-01-01', hasTracks: true }],
+    ['a2', { id: 'a2', songCount: 8, created: '2024-01-01', hasTracks: true }],
+    ['a3', { id: 'a3', songCount: 12, created: '2024-01-01', hasTracks: false }],
+    ['a4', { id: 'a4', songCount: 9, created: '2024-01-01', hasTracks: true }]
+  ])
+
+  var remoteAlbums = [
+    { id: 'a1', songCount: 10, created: '2024-01-01' }, // unchanged
+    { id: 'a2', songCount: 9, created: '2024-01-01' },  // songCount changed
+    { id: 'a3', songCount: 12, created: '2024-01-01' }, // hasTracks false
+    { id: 'a4', songCount: 9, created: '2024-02-01' },  // created changed
+    { id: 'a5', songCount: 5, created: '2024-03-01' }   // brand new
+  ]
+
+  var diff = diffAlbumsForSync(remoteAlbums, localMap)
+  assert.deepEqual(diff.toFetchIds, ['a2', 'a3', 'a4', 'a5'])
+  assert.equal(diff.unchangedCount, 1)
+})
+
+test('sortAndSliceAlbumsLocal sorts a-z, recently-added and returns null for server sorts', function() {
+  var albums = [
+    { id: '1', name: 'Zebra', created: '2024-01-01' },
+    { id: '2', name: 'Alpha', created: '2024-03-01' },
+    { id: '3', name: 'Beta', created: '2024-02-01' }
+  ]
+
+  var az = sortAndSliceAlbumsLocal(albums, 'a-z', 2, 0)
+  assert.deepEqual(az.map(function(a) { return a.id }), ['2', '3'])
+
+  var newest = sortAndSliceAlbumsLocal(albums, 'recently-added', 2, 1)
+  assert.deepEqual(newest.map(function(a) { return a.id }), ['3', '1'])
+
+  assert.equal(sortAndSliceAlbumsLocal(albums, 'most-played', 10, 0), null)
+  assert.equal(sortAndSliceAlbumsLocal(albums, 'recently-played', 10, 0), null)
+})
+
+test('aggregateArtistsByGenre groups albums by artist and paginates', function() {
+  var genreAlbums = [
+    { id: 'al1', artistId: 'ar1', artist: 'Artist One' },
+    { id: 'al2', artistId: 'ar1', artist: 'Artist One' },
+    { id: 'al3', artistId: 'ar2', artist: 'Artist Two' }
+  ]
+  var artistMap = new Map([
+    ['ar1', { id: 'ar1', name: 'Artist One', coverArt: 'c1', starred: true }],
+    ['ar2', { id: 'ar2', name: 'Artist Two', artistImageUrl: 'http://img/2', starred: false }]
+  ])
+
+  var result = aggregateArtistsByGenre(genreAlbums, artistMap, 'Rock', 10, 0)
+  assert.equal(result.length, 2)
+  assert.equal(result[0].id, 'ar1')
+  assert.equal(result[0].albumCount, 2)
+  assert.equal(result[0].coverArt, 'c1')
+  assert.equal(result[1].id, 'ar2')
+  assert.equal(result[1].albumCount, 1)
+})
+
+test('searchCatalogLocal filters across albums, artists and tracks', function() {
+  var catalog = {
+    artists: [{ id: 'ar1', name: 'Miles Davis' }, { id: 'ar2', name: 'Daft Punk' }],
+    albums: [{ id: 'al1', name: 'Kind of Blue', artist: 'Miles Davis' }],
+    tracks: [{ id: 'tr1', title: 'So What', album: 'Kind of Blue' }]
+  }
+
+  var resAll = searchCatalogLocal(catalog, 'blue', null, 10, 0)
+  assert.equal(resAll.albums.length, 1)
+  assert.equal(resAll.artists.length, 0)
+  assert.equal(resAll.tracks.length, 1)
+
+  var resArtistOnly = searchCatalogLocal(catalog, 'miles', 'artist', 10, 0)
+  assert.equal(resArtistOnly.artists.length, 1)
+  assert.equal(resArtistOnly.albums.length, 0)
+  assert.equal(resArtistOnly.tracks.length, 0)
+})
+
+test('computeVirtualRange skips virtualization below threshold and slices when scrolled', function() {
+  var small = computeVirtualRange({
+    totalItems: 30,
+    columns: 1,
+    rowHeight: 48,
+    containerTopDocument: 100,
+    scrollY: 0,
+    viewportHeight: 800,
+    overscanRows: 5,
+    threshold: 60
+  })
+  assert.deepEqual(small, { startIndex: 0, endIndex: 30, topPadding: 0, bottomPadding: 0 })
+
+  var large = computeVirtualRange({
+    totalItems: 1000,
+    columns: 4,
+    rowHeight: 200,
+    containerTopDocument: 100,
+    scrollY: 2100,
+    viewportHeight: 800,
+    overscanRows: 2,
+    threshold: 60
+  })
+  // relativeTop = 2000 -> visibleStartRow = 10 -> startRow = 8 -> startIndex = 32
+  // visibleEndRow = ceil(2800 / 200) = 14 -> endRow = 16 -> endIndex = 64
+  assert.equal(large.startIndex, 32)
+  assert.equal(large.endIndex, 64)
+  assert.equal(large.topPadding, 8 * 200)
+  assert.equal(large.bottomPadding, (250 - 16) * 200)
+})
+
+test('parseEnvFile parses comments, quotes and values with equals', function() {
+  var parsed = parseEnvFile([
+    '# Comment',
+    'SUBSONIC_URL="http://127.0.0.1:4533"',
+    "SUBSONIC_USER='admin'",
+    'SUBSONIC_PASSWORD=pass=with=equals',
+    ''
+  ].join('\n'))
+
+  assert.equal(parsed.SUBSONIC_URL, 'http://127.0.0.1:4533')
+  assert.equal(parsed.SUBSONIC_USER, 'admin')
+  assert.equal(parsed.SUBSONIC_PASSWORD, 'pass=with=equals')
+})

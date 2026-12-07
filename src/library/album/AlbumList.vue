@@ -1,21 +1,28 @@
 // AlbumList.vue
 <template>
-  <Tiles :tile-size="tileSize" :allow-h-scroll="allowHScroll" :twin-rows="twinRows">
-    <template v-for="(item, index) in validItems" :key="item.id || index">
+  <Tiles
+    ref="tilesRef"
+    :tile-size="tileSize"
+    :allow-h-scroll="allowHScroll"
+    :twin-rows="twinRows"
+    :padding-top="topPadding"
+    :padding-bottom="bottomPadding"
+  >
+    <template v-for="entry in visibleEntries" :key="entry.item.id || entry.index">
       <Tile
-        :to="{ name: 'album', params: { id: item.id } }"
-        :title="item.name || 'Unknown Album'"
-        :image="item.image || ''"
+        :to="{ name: 'album', params: { id: entry.item.id } }"
+        :title="entry.item.name || 'Unknown Album'"
+        :image="entry.item.image || ''"
         draggable="true"
         :title-only="titleOnly"
-        @dragstart="dragstart(item.id, $event)"
+        @dragstart="dragstart(entry.item.id, $event)"
         @click.capture="onTileClick"
-        @contextmenu.prevent="rowMenu.onContextMenu(item.id, $event)"
-        @mousedown="rowMenu.onMouseDown(item.id, $event)"
+        @contextmenu.prevent="rowMenu.onContextMenu(entry.item.id, $event)"
+        @mousedown="rowMenu.onMouseDown(entry.item.id, $event)"
         @mousemove="rowMenu.onMouseMove"
         @mouseup="rowMenu.onMouseUp"
         @mouseleave="rowMenu.onMouseUp"
-        @touchstart="rowMenu.onTouchStart(item.id, $event)"
+        @touchstart="rowMenu.onTouchStart(entry.item.id, $event)"
         @touchend="rowMenu.onTouchEnd"
         @touchmove="rowMenu.onTouchMove"
       >
@@ -23,7 +30,7 @@
         <template #text>
           <!-- Artists -->
           <template v-if="withArtist">
-            <span v-for="(artist, aIndex) in item.artists" :key="artist.id">
+            <span v-for="(artist, aIndex) in entry.item.artists" :key="artist.id">
               <span v-if="aIndex > 0" class="text-muted">, </span>
               <router-link
                 :to="{ name: 'artist', params: { id: artist.id } }"
@@ -35,53 +42,53 @@
           </template>
           <!-- Date -->
           <span v-if="withDate" class="text-muted">
-            <span v-if="withArtist && item.artists && item.artists.length"> • </span>
-            {{ item.year }}
+            <span v-if="withArtist && entry.item.artists && entry.item.artists.length"> • </span>
+            {{ entry.item.year }}
           </span>
         </template>
         <!-- Hover Actions -->
         <template v-if="showActions" #actions>
-          <TileActionButton icon="play" label="Play" @click.stop="playNow(item.id)" />
+          <TileActionButton icon="play" label="Play" @click.stop="playNow(entry.item.id)" />
           <TileActionButton
-            :icon="favouriteIcon(item.id)"
+            :icon="favouriteIcon(entry.item.id)"
             label="Like"
-            @click.stop="toggleFavourite(item.id)"
+            @click.stop="toggleFavourite(entry.item.id)"
           />
         </template>
       </Tile>
 
       <!-- Same items as the AlbumDetails header buttons. -->
       <RowActionsMenu
-        :ref="rowMenu.menuRefFor(item.id)"
-        :track="item"
-        :title="item.name"
+        :ref="rowMenu.menuRefFor(entry.item.id)"
+        :track="entry.item"
+        :title="entry.item.name"
         :default-actions="false"
       >
-        <TrackMenuItem icon="play" class="on-top" @click="playNow(item.id)">
+        <TrackMenuItem icon="play" class="on-top" @click="playNow(entry.item.id)">
           Play
         </TrackMenuItem>
-        <TrackMenuItem icon="random" class="on-top" @click="shuffleNow(item.id)">
+        <TrackMenuItem icon="random" class="on-top" @click="shuffleNow(entry.item.id)">
           Shuffle
         </TrackMenuItem>
-        <TrackMenuItem icon="radio" class="on-top" @click="radioNow(item.id)">
+        <TrackMenuItem icon="radio" class="on-top" @click="radioNow(entry.item.id)">
           Radio
         </TrackMenuItem>
-        <TrackMenuItem :icon="favouriteIcon(item.id)" class="on-top" @click.stop="toggleFavourite(item.id)">
+        <TrackMenuItem :icon="favouriteIcon(entry.item.id)" class="on-top" @click.stop="toggleFavourite(entry.item.id)">
           Like
         </TrackMenuItem>
-        <TrackMenuItem icon="plus" class="on-top" @click="playNext(item.id)">
+        <TrackMenuItem icon="plus" class="on-top" @click="playNext(entry.item.id)">
           Next
         </TrackMenuItem>
-        <TrackMenuItem icon="plus" class="on-top" @click="addToQueue(item.id)">
+        <TrackMenuItem icon="plus" class="on-top" @click="addToQueue(entry.item.id)">
           Queue
         </TrackMenuItem>
-        <TrackMenuItem icon="plus" class="on-top" @click="addToPlaylist(item)">
+        <TrackMenuItem icon="plus" class="on-top" @click="addToPlaylist(entry.item)">
           Playlist
         </TrackMenuItem>
-        <TrackMenuItem v-if="cachedMap[item.id] === false" icon="download" class="on-top" @click="cacheAlbum(item.id)">
+        <TrackMenuItem v-if="cachedMap[entry.item.id] === false" icon="download" class="on-top" @click="cacheAlbum(entry.item.id)">
           Cache
         </TrackMenuItem>
-        <TrackMenuItem v-if="cachedMap[item.id] === true" icon="trash" class="on-top" @click="clearAlbumCache(item.id)">
+        <TrackMenuItem v-if="cachedMap[entry.item.id] === true" icon="trash" class="on-top" @click="clearAlbumCache(entry.item.id)">
           Cache
         </TrackMenuItem>
       </RowActionsMenu>
@@ -110,6 +117,7 @@
   import { useCacheStore } from '@/shared/cache'
   import { useLoader } from '@/shared/loader'
   import { useRowMenu } from '@/shared/useRowMenu'
+  import { useVirtualWindow } from '@/shared/useVirtualWindow'
   import RowActionsMenu from '@/library/track/RowActionsMenu.vue'
   import EditPlaylistModal from '@/library/playlist/EditPlaylistModal.vue'
 
@@ -151,6 +159,25 @@
         return (props.items || []).filter(function (item) {
           return !!item && !!item.id
         })
+      })
+
+      var tilesRef = ref(null)
+      var virtualWindow = useVirtualWindow({
+        getItems: function () {
+          return validItems.value
+        },
+        getContainer: function () {
+          return tilesRef.value ? tilesRef.value.tilesContainer : null
+        },
+        isDisabled: function () {
+          return props.allowHScroll
+        },
+        getTileSize: function () {
+          return props.tileSize
+        },
+        defaultRowHeight: (props.tileSize || 140) + 56,
+        overscanRows: 4,
+        threshold: 60
       })
 
       var showActions = computed(function () {
@@ -383,7 +410,11 @@
         cacheStore: cacheStore,
         api: api,
         rowMenu: rowMenu,
+        tilesRef: tilesRef,
         validItems: validItems,
+        visibleEntries: virtualWindow.visibleEntries,
+        topPadding: virtualWindow.topPadding,
+        bottomPadding: virtualWindow.bottomPadding,
         showActions: showActions,
         playNow: playNow,
         shuffleNow: shuffleNow,

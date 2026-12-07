@@ -7,6 +7,23 @@
 import { orderBy } from 'lodash-es'
 import { toQueryString } from '@/shared/utils'
 import { OfflineError } from './client'
+import {
+  getAllGenres,
+  getAllArtists,
+  getAllAlbums,
+  getAllTracks,
+  getArtist,
+  getAlbum,
+  getAlbumsByArtist,
+  getAlbumsByGenre,
+  getTracksByAlbum,
+  getTracksByArtist
+} from '@/shared/libraryDb'
+import {
+  sortAndSliceAlbumsLocal,
+  aggregateArtistsByGenre,
+  searchCatalogLocal
+} from '@/shared/catalogHelpers'
 
 export var libraryMethods = {
   // -------------------------------------------------------------------------
@@ -17,6 +34,29 @@ export var libraryMethods = {
    * @returns {Promise<Genre[]>}
    */
   getGenres: async function() {
+    try {
+      var localGenres = await getAllGenres()
+
+      if (localGenres.length > 0) {
+        var mapped = localGenres.map(function(item) {
+          return {
+            id: item.value,
+            name: item.value,
+            albumCount: item.albumCount || 0,
+            trackCount: item.songCount || 0
+          }
+        })
+
+        mapped.sort(function(a, b) {
+          return b.albumCount - a.albumCount
+        })
+
+        return mapped
+      }
+    } catch (err) {
+      // Fallback to Subsonic API if IndexedDB is unavailable
+    }
+
     var response = await this.fetch('rest/getGenres', {})
     var items = (response.genres && response.genres.genre) || []
     var genres = items.map(function(item) {
@@ -62,6 +102,27 @@ export var libraryMethods = {
       random = false
     }
 
+    try {
+      var localGenreAlbums = await getAlbumsByGenre(id)
+
+      if (localGenreAlbums.length > 0) {
+        var localNormalized = localGenreAlbums.map(this.normalizeAlbum, this)
+
+        if (random) {
+          for (var r = localNormalized.length - 1; r > 0; r--) {
+            var rj = Math.floor(Math.random() * (r + 1))
+            var rTmp = localNormalized[r]
+            localNormalized[r] = localNormalized[rj]
+            localNormalized[rj] = rTmp
+          }
+        }
+
+        return localNormalized.slice(offset, offset + size)
+      }
+    } catch (err) {
+      // Fallback to Subsonic API
+    }
+
     var params = {
       type: 'byGenre',
       genre: id,
@@ -98,9 +159,47 @@ export var libraryMethods = {
       offset = 0
     }
 
-    // Fetch all albums for the genre to get accurate artist counts and proper pagination
-    // We need to fetch enough albums to cover all artists up to offset + size
-    var fetchSize = Math.max(500, (offset + size) * 10)
+    try {
+      var localGenreAlbums = await getAlbumsByGenre(genre)
+
+      if (localGenreAlbums.length > 0) {
+        var localArtists = await getAllArtists()
+        var localArtistMap = new Map()
+
+        for (var li = 0; li < localArtists.length; li++) {
+          localArtistMap.set(localArtists[li].id, localArtists[li])
+        }
+
+        var aggregated = aggregateArtistsByGenre(localGenreAlbums, localArtistMap, genre, size, offset)
+        var self = this
+
+        return aggregated.map(function(entry) {
+          var image = undefined
+
+          if (entry.coverArt) {
+            image = self.getCoverArtUrl(entry)
+          } else {
+            image = entry.artistImageUrl
+          }
+
+          return {
+            id: entry.id,
+            name: entry.name,
+            description: '',
+            genres: entry.genres,
+            albumCount: entry.albumCount,
+            trackCount: 0,
+            favourite: entry.favourite,
+            image: image
+          }
+        })
+      }
+    } catch (err) {
+      // Fallback to Subsonic API
+    }
+
+    // Fetch albums for the genre only as fallback when local catalog is not populated yet
+    var fetchSize = Math.min(500, Math.max(100, (offset + size) * 5))
 
     // Fetch the real artist list in parallel so we can look up each artist's
     // *own* image (avoids falling back to an arbitrary album cover below)
@@ -266,6 +365,23 @@ export var libraryMethods = {
       return this.artistsCache.data
     }
 
+    try {
+      var localArtists = await getAllArtists()
+
+      if (localArtists.length > 0) {
+        var normalizedLocal = localArtists.map(this.normalizeArtist, this)
+
+        this.artistsCache = {
+          data: normalizedLocal,
+          expiresAt: Date.now() + this.artistsCacheTtlMs
+        }
+
+        return normalizedLocal
+      }
+    } catch (err) {
+      // Fallback to Subsonic API
+    }
+
     var response = await this.fetch('rest/getArtists')
     var indexes = (response.artists && response.artists.index) || []
     var artists = indexes
@@ -287,6 +403,25 @@ export var libraryMethods = {
    * @returns {Promise<Artist>}
    */
   getArtistDetails: async function(id) {
+    try {
+      var localArtist = await getArtist(id)
+
+      if (localArtist) {
+        var localAlbums = await getAlbumsByArtist(id)
+
+        if (localAlbums.length > 0) {
+          var localTracks = await getTracksByArtist(id)
+          var topSongs = localTracks.slice(0, 5)
+
+          return this.normalizeArtist(
+            Object.assign({}, localArtist, { album: localAlbums, topSongs: topSongs })
+          )
+        }
+      }
+    } catch (err) {
+      // Fallback to Subsonic API
+    }
+
     var info2Promise = this.fetch('rest/getArtistInfo2', { id: id })
     var artistResponse = await this.fetch('rest/getArtist', { id: id })
     var artist = artistResponse.artist
@@ -357,6 +492,30 @@ export var libraryMethods = {
    * @returns {Promise<Album>}
    */
   getAlbumDetails: async function(id) {
+    try {
+      var localAlbum = await getAlbum(id)
+
+      if (localAlbum && localAlbum.hasTracks) {
+        var localTracks = await getTracksByAlbum(id)
+
+        if (localTracks.length > 0) {
+          localTracks.sort(function(a, b) {
+            var discDiff = (a.discNumber || 0) - (b.discNumber || 0)
+
+            if (discDiff !== 0) {
+              return discDiff
+            }
+
+            return (a.track || 0) - (b.track || 0)
+          })
+
+          return this.normalizeAlbum(Object.assign({}, localAlbum, { song: localTracks }))
+        }
+      }
+    } catch (err) {
+      // Fallback to Subsonic API
+    }
+
     var params = { id: id }
     var results = await Promise.all([
       this.fetch('rest/getAlbum', params),
@@ -382,6 +541,20 @@ export var libraryMethods = {
   getAlbums: async function(sort, size, offset) {
     if (offset === undefined) {
       offset = 0
+    }
+
+    try {
+      var localAlbums = await getAllAlbums()
+
+      if (localAlbums.length > 0) {
+        var sliced = sortAndSliceAlbumsLocal(localAlbums, sort, size, offset)
+
+        if (sliced !== null) {
+          return sliced.map(this.normalizeAlbum, this)
+        }
+      }
+    } catch (err) {
+      // Fallback to Subsonic API
     }
 
     var types = {
@@ -542,6 +715,39 @@ export var libraryMethods = {
    * @returns {Promise<SearchResult>}
    */
   search: async function(query, type, size, offset) {
+    try {
+      var catalogResults = await Promise.all([
+        (!type || type === 'artist') ? getAllArtists() : Promise.resolve([]),
+        (!type || type === 'album') ? getAllAlbums() : Promise.resolve([]),
+        (!type || type === 'track') ? getAllTracks() : Promise.resolve([])
+      ])
+      var hasLocalData = catalogResults[0].length > 0 ||
+        catalogResults[1].length > 0 ||
+        catalogResults[2].length > 0
+
+      if (hasLocalData) {
+        var localMatch = searchCatalogLocal(
+          {
+            artists: catalogResults[0],
+            albums: catalogResults[1],
+            tracks: catalogResults[2]
+          },
+          query,
+          type,
+          size,
+          offset
+        )
+
+        return {
+          albums: localMatch.albums.map(this.normalizeAlbum, this),
+          artists: localMatch.artists.map(this.normalizeArtist, this),
+          tracks: localMatch.tracks.map(this.normalizeTrack, this)
+        }
+      }
+    } catch (err) {
+      // Fallback to Subsonic API
+    }
+
     var albumCount = 0
     var artistCount = 0
     var songCount = 0

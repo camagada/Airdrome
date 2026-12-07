@@ -17,6 +17,7 @@ import { setupAudio } from './player/setupAudio'
 import { createPinia } from 'pinia'
 import { useFavouriteStore } from '@/library/favourite/store'
 import { usePlaylistStore } from '@/library/playlist/store'
+import { useLibrarySyncStore } from '@/shared/librarySync'
 import { createBootstrap } from 'bootstrap-vue-next'
 
 import 'bootstrap/dist/css/bootstrap.min.css'
@@ -83,7 +84,7 @@ function createApplication() {
  * @param {Object} pinia
  * @returns {void}
  */
-function watchLogin(mainStore, playerStore, pinia) {
+function watchLogin(mainStore, playerStore, pinia, api) {
   var audioInitialized = false
 
   watch(
@@ -104,6 +105,7 @@ function watchLogin(mainStore, playerStore, pinia) {
           usePlaylistStore(pinia).load(),
           playerStore.loadQueue()
         ])
+        void useLibrarySyncStore(pinia).startBackgroundSync(api)
       } catch (error) {
         console.error('Error loading user data', error)
       }
@@ -175,7 +177,7 @@ async function bootstrapApp() {
   var mainStore = useMainStore(pinia)
   var playerStore = usePlayerStore(pinia)
 
-  watchLogin(mainStore, playerStore, pinia)
+  watchLogin(mainStore, playerStore, pinia, context.api)
 
   window.history.scrollRestoration = 'manual'
 

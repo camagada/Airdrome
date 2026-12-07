@@ -101,6 +101,23 @@
               <span>Audio cache</span>
               <span>{{ cacheSize }} MB</span>
             </div>
+            <div class="settings-info-row">
+              <span>Local catalog</span>
+              <span>
+                <template v-if="catalogStatus === 'importing'">
+                  Importing snapshot…<Icon icon="spin" class="ms-1" />
+                </template>
+                <template v-else-if="catalogStatus === 'syncing'">
+                  {{ catalogSyncProgress }}<Icon icon="spin" class="ms-1" />
+                </template>
+                <template v-else-if="catalogReady">
+                  {{ catalogSummary }}
+                </template>
+                <template v-else>
+                  Not synced
+                </template>
+              </span>
+            </div>
           </div>
 
           <div class="settings-row" @click.stop>
@@ -128,6 +145,9 @@
           </div>
 
           <ul class="settings-menu">
+            <TrackMenuItem @click="resyncCatalog">
+              Sync catalog<Icon icon="refresh" />
+            </TrackMenuItem>
             <TrackMenuItem @click="rescan">
               Scan server<Icon icon="refresh" />
             </TrackMenuItem>
@@ -164,6 +184,7 @@
   import { sleep } from '@/shared/utils'
   import { useLoader } from '@/shared/loader'
   import { useCacheStore } from '@/shared/cache'
+  import { useLibrarySyncStore } from '@/shared/librarySync'
   import ConfirmDialog from '@/shared/components/ConfirmDialog.vue'
   import { pushReload } from '@/shared/reload'
   import { applyTheme } from '@/shared/theme'
@@ -187,6 +208,7 @@
     setup: function (props, context) {
       var auth = useAuth()
       var cacheStore = useCacheStore()
+      var librarySync = useLibrarySyncStore()
       var playerStore = usePlayerStore()
       var router = useRouter()
       var route = useRoute()
@@ -525,6 +547,29 @@
         router.go(0)
       }
 
+      var catalogStatus = computed(function () {
+        return librarySync.status
+      })
+      var catalogReady = computed(function () {
+        return librarySync.ready
+      })
+      var catalogSummary = computed(function () {
+        return librarySync.albumsCount + ' albums • ' + librarySync.tracksCount + ' tracks'
+      })
+      var catalogSyncProgress = computed(function () {
+        if (librarySync.progressTotal > 0) {
+          return 'Syncing ' + librarySync.progressCurrent + '/' + librarySync.progressTotal
+        }
+
+        return 'Syncing…'
+      })
+
+      async function resyncCatalog() {
+        await librarySync.tryImportPrebuiltSnapshot(true)
+        await librarySync.syncIncremental(api)
+        api.clearArtistsCache()
+      }
+
       return {
         colors: colors,
         setTheme: setTheme,
@@ -547,6 +592,11 @@
         imageCachedCount: imageCachedCount,
         imageCacheEnabled: imageCacheEnabled,
         toggleImageCache: toggleImageCache,
+        catalogStatus: catalogStatus,
+        catalogReady: catalogReady,
+        catalogSummary: catalogSummary,
+        catalogSyncProgress: catalogSyncProgress,
+        resyncCatalog: resyncCatalog,
       }
     },
   })

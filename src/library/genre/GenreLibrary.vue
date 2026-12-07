@@ -70,6 +70,12 @@
         </div>
       </template>
     </div>
+    <InfiniteLoader
+      v-if="sort !== 'cloud' && hasMore"
+      :loading="loadingMore"
+      :has-more="hasMore"
+      @load-more="loadMoreGenres"
+    />
   </div>
 </template>
 
@@ -94,8 +100,15 @@
 
       /** Genres with their first artists (empty in cloud mode). */
       var items = ref([])
+      var allGenres = ref([])
+      var nextGenreIndex = ref(0)
       var loading = ref(true)
+      var loadingMore = ref(false)
+      var hasMore = ref(false)
       var sort = ref(route.params.sort || null)
+      var GENRE_BATCH_SIZE = 4
+      var GENRE_CONCURRENCY = 2
+      var loadGeneration = 0
 
       var sortedItems = computed(function () {
         if (!items.value.length) {
@@ -140,32 +153,86 @@
       }
 
       /**
-       * Load the remaining genres after the first batch has been rendered.
-       * The caller does not wait for it, so the loader is not kept open.
+       * Load the next batch of genres with bounded concurrency (max 2 requests
+       * at a time), triggered on demand by InfiniteLoader.
        *
-       * @param {Array} rest
        * @returns {Promise<void>}
        */
-      async function appendRestGenres(rest) {
-        var restPromises = []
-
-        for (var i = 0; i < rest.length; i++) {
-          restPromises.push(createGenreWithArtists(rest[i]))
+      async function loadMoreGenres() {
+        if (loadingMore.value || !hasMore.value || sort.value === 'cloud') {
+          return
         }
 
-        var restItems = await Promise.all(restPromises)
+        var generation = loadGeneration
+        var orderedGenres = sort.value === 'a-z'
+          ? orderBy(allGenres.value, 'name')
+          : orderBy(allGenres.value, 'albumCount', 'desc')
 
-        for (var j = 0; j < restItems.length; j++) {
-          items.value.push(restItems[j])
+        var batch = orderedGenres.slice(
+          nextGenreIndex.value,
+          nextGenreIndex.value + GENRE_BATCH_SIZE
+        )
+
+        if (!batch.length) {
+          hasMore.value = false
+          return
+        }
+
+        loadingMore.value = true
+
+        try {
+          var queue = batch.slice()
+          var loaded = []
+
+          var worker = async function () {
+            while (queue.length > 0) {
+              if (generation !== loadGeneration) {
+                return
+              }
+
+              var genre = queue.shift()
+              var entry = await createGenreWithArtists(genre)
+              loaded.push(entry)
+            }
+          }
+
+          var workers = []
+
+          for (var w = 0; w < GENRE_CONCURRENCY; w++) {
+            workers.push(worker())
+          }
+
+          await Promise.all(workers)
+
+          if (generation !== loadGeneration) {
+            return
+          }
+
+          for (var i = 0; i < loaded.length; i++) {
+            items.value.push(loaded[i])
+          }
+
+          nextGenreIndex.value += batch.length
+          hasMore.value = nextGenreIndex.value < orderedGenres.length
+        } catch (error) {
+          console.error('Failed to load genre batch:', error)
+        } finally {
+          loadingMore.value = false
         }
       }
 
       async function loadGenres() {
+        loadGeneration += 1
         loading.value = true
+        loadingMore.value = false
         items.value = []
+        allGenres.value = []
+        nextGenreIndex.value = 0
+        hasMore.value = false
 
         try {
           var genres = await api.getGenres()
+          allGenres.value = genres
 
           // CLOUD MODE = metadata only
           if (sort.value === 'cloud') {
@@ -184,18 +251,8 @@
             return
           }
 
-          var firstBatch = genres.slice(0, 4)
-          var firstPromises = []
-
-          for (var j = 0; j < firstBatch.length; j++) {
-            firstPromises.push(createGenreWithArtists(firstBatch[j]))
-          }
-
-          var firstItems = await Promise.all(firstPromises)
-          items.value = firstItems
-
-          var rest = genres.slice(4)
-          appendRestGenres(rest)
+          hasMore.value = genres.length > 0
+          await loadMoreGenres()
         } catch (error) {
           console.error('Failed to load genres or artists:', error)
         } finally {
@@ -218,11 +275,14 @@
         items: items,
         sortedItems: sortedItems,
         loading: loading,
+        loadingMore: loadingMore,
+        hasMore: hasMore,
         sort: sort,
         sizeRoute: sizeRoute,
         azRoute: azRoute,
         cloudRoute: cloudRoute,
         loadGenres: loadGenres,
+        loadMoreGenres: loadMoreGenres,
         radio: radio,
         api: api,
       }

@@ -49,6 +49,8 @@ var IMAGE_CONCURRENCY = 6
  * @property {boolean} initialized
  * @property {Map<string, CacheSession>} activeCaching
  * @property {Map<string, boolean>} cacheStatus
+ * @property {Set<string>} cachedUrls
+ * @property {boolean} cachedUrlsLoaded
  * @property {boolean} isCachingImages
  * @property {number|null} imageCachedCount
  * @property {number|null} imageCacheTotal
@@ -495,6 +497,12 @@ export var useCacheStore = defineStore('albumCache', {
       /** Reactive per-track cache status, shared by all row components. */
       cacheStatus: new Map(),
 
+      /** In-memory index of all cached audio URLs, loaded once from IDB + Cache API. */
+      cachedUrls: new Set(),
+
+      /** True once `cachedUrls` has been populated from IDB + Cache API. */
+      cachedUrlsLoaded: false,
+
       /** True while the image cache worker is running. */
       isCachingImages: false,
 
@@ -548,12 +556,14 @@ export var useCacheStore = defineStore('albumCache', {
           var bytes = await webWrite(url)
 
           if (bytes !== null) {
+            this.cachedUrls.add(url)
             this.cacheStatus.set(url, true)
 
             if (bytes > 0) {
               var evicted = await enforceLimit()
 
               for (var i = 0; i < evicted.length; i++) {
+                this.cachedUrls.delete(evicted[i])
                 this.cacheStatus.set(evicted[i], false)
               }
 
@@ -611,75 +621,35 @@ export var useCacheStore = defineStore('albumCache', {
      */
     hasTrack: async function(url) {
       var cached = await hasTrack(url)
+
+      if (cached) {
+        this.cachedUrls.add(url)
+      } else {
+        this.cachedUrls.delete(url)
+      }
+
       this.cacheStatus.set(url, cached)
       return cached
     },
 
     /**
-     * Status for a single URL, using the shared map when already known.
+     * Populate `cachedUrls` once from `meta-cache-v1` and `audio-cache-v1`.
+     * Subsequent calls return immediately without re-scanning IndexedDB or
+     * Cache API keys; mutations keep `cachedUrls` up to date incrementally.
      *
-     * @param {string} url
-     * @returns {Promise<boolean>}
-     */
-    refreshStatus: async function(url) {
-      if (this.cacheStatus.has(url)) {
-        return this.cacheStatus.get(url)
-      }
-
-      // Wait for a bulk scan that may already be resolving this URL.
-      if (statusPriming) {
-        await statusPriming
-      }
-
-      if (this.cacheStatus.has(url)) {
-        return this.cacheStatus.get(url)
-      }
-
-      return this.hasTrack(url)
-    },
-
-    /**
-     * Resolve cache status for many URLs with a single metadata read and a
-     * single Cache API key scan, instead of two async lookups per row.
-     *
-     * @param {Array<string|undefined>} urls
      * @returns {Promise<void>}
      */
-    primeStatus: async function(urls) {
+    ensureCachedIndex: async function() {
       var self = this
-      var unique = new Set()
 
-      for (var i = 0; i < urls.length; i++) {
-        if (urls[i]) {
-          unique.add(urls[i])
-        }
-      }
-
-      var wanted = Array.from(unique)
-
-      if (!wanted.length) {
+      if (this.cachedUrlsLoaded) {
         return
       }
 
-      function allKnown() {
-        for (var j = 0; j < wanted.length; j++) {
-          if (!self.cacheStatus.has(wanted[j])) {
-            return false
-          }
-        }
-
-        return true
-      }
-
-      if (allKnown()) {
-        return
-      }
-
-      // Another list is already scanning; wait for it, then check again.
       if (statusPriming) {
         await statusPriming
 
-        if (allKnown()) {
+        if (this.cachedUrlsLoaded) {
           return
         }
       }
@@ -693,33 +663,29 @@ export var useCacheStore = defineStore('albumCache', {
           var entries = results[0]
           var cache = results[1]
 
-          var entryUrls = new Set()
-
-          for (var k = 0; k < entries.length; k++) {
-            entryUrls.add(entries[k].url)
-          }
-
           var cacheKeys = await cache.keys()
-          var cachedUrls = new Set()
+          var cacheKeyUrls = new Set()
 
           for (var m = 0; m < cacheKeys.length; m++) {
-            cachedUrls.add(cacheKeys[m].url)
+            cacheKeyUrls.add(cacheKeys[m].url)
           }
 
-          for (var n = 0; n < wanted.length; n++) {
-            var url = wanted[n]
-            var inMetadata = entryUrls.has(url)
-            var inCache = cachedUrls.has(url)
+          self.cachedUrls.clear()
 
-            self.cacheStatus.set(url, inMetadata && inCache)
+          for (var k = 0; k < entries.length; k++) {
+            var entryUrl = entries[k].url
 
-            // Phantom metadata entry: the bytes are gone, clean it up.
-            if (inMetadata && !inCache) {
-              await deleteEntry(url)
+            if (cacheKeyUrls.has(entryUrl)) {
+              self.cachedUrls.add(entryUrl)
+            } else {
+              // Phantom metadata entry: the bytes are gone, clean it up.
+              await deleteEntry(entryUrl)
             }
           }
+
+          self.cachedUrlsLoaded = true
         } catch (err) {
-          console.warn('[cache] primeStatus failed', err)
+          console.warn('[cache] ensureCachedIndex failed', err)
         }
       })()
 
@@ -730,6 +696,60 @@ export var useCacheStore = defineStore('albumCache', {
       } finally {
         if (statusPriming === task) {
           statusPriming = null
+        }
+      }
+    },
+
+    /**
+     * Status for a single URL, using the shared map or in-memory URL set.
+     *
+     * @param {string} url
+     * @returns {Promise<boolean>}
+     */
+    refreshStatus: async function(url) {
+      if (this.cacheStatus.has(url)) {
+        return this.cacheStatus.get(url)
+      }
+
+      await this.ensureCachedIndex()
+
+      if (this.cachedUrlsLoaded) {
+        var isCached = this.cachedUrls.has(url)
+        this.cacheStatus.set(url, isCached)
+        return isCached
+      }
+
+      return this.hasTrack(url)
+    },
+
+    /**
+     * Resolve cache status for many URLs from the in-memory `cachedUrls` Set
+     * (populated once from IDB + Cache API), instead of scanning on every list mount.
+     *
+     * @param {Array<string|undefined>} urls
+     * @returns {Promise<void>}
+     */
+    primeStatus: async function(urls) {
+      var hasMissing = false
+
+      for (var i = 0; i < urls.length; i++) {
+        if (urls[i] && !this.cacheStatus.has(urls[i])) {
+          hasMissing = true
+          break
+        }
+      }
+
+      if (!hasMissing) {
+        return
+      }
+
+      await this.ensureCachedIndex()
+
+      for (var j = 0; j < urls.length; j++) {
+        var url = urls[j]
+
+        if (url && !this.cacheStatus.has(url)) {
+          this.cacheStatus.set(url, this.cachedUrls.has(url))
         }
       }
     },
@@ -747,6 +767,7 @@ export var useCacheStore = defineStore('albumCache', {
 
       await deleteEntry(url)
       revokeBlobUrl(url)
+      this.cachedUrls.delete(url)
       this.cacheStatus.set(url, false)
 
       if (entry || hadBlob) {
@@ -768,6 +789,8 @@ export var useCacheStore = defineStore('albumCache', {
         revokeBlobUrl(keys[i])
       }
 
+      this.cachedUrls.clear()
+      this.cachedUrlsLoaded = true
       this.cacheStatus.clear()
 
       await this.clearImageCache()

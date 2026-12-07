@@ -48,7 +48,9 @@
       ]"
       :style="{
         '--tile-size': tileSize + 'px',
-        '--tile-size-mobile': tileSizeMobile + 'px'
+        '--tile-size-mobile': tileSizeMobile + 'px',
+        paddingTop: paddingTop > 0 ? paddingTop + 'px' : undefined,
+        paddingBottom: paddingBottom > 0 ? paddingBottom + 'px' : undefined
       }"
       @scroll="updateScrollState"
     >
@@ -68,6 +70,10 @@
       tileSize: { type: Number, default: 140 },
       /** Lay tiles out in three scrolling rows. */
       threeRows: { type: Boolean, default: false },
+      /** Top virtual spacer padding in pixels. */
+      paddingTop: { type: Number, default: 0 },
+      /** Bottom virtual spacer padding in pixels. */
+      paddingBottom: { type: Number, default: 0 },
     },
     setup: function (props) {
       var tilesContainer = ref(null)
