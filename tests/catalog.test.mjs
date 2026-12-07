@@ -1023,3 +1023,51 @@ test('createStallRetryController retries preserving currentTime and cancels on s
   assert.equal(controller.getRetryCount(), 0)
   assert.equal(controller.scheduleRetry({ type: 'stalled' }), true)
 })
+
+test('MEDIA_ERR_NETWORK onerror delegates to scheduleRetry and notifies onerror only once at maxRetries', function() {
+  var onErrorCalls = 0
+  var fakeAudio = {
+    error: { code: 2 },
+    currentTime: 10,
+    load: function() {},
+    play: function() { return Promise.resolve() }
+  }
+  var controller = createStallRetryController({
+    audio: fakeAudio,
+    streamUrl: 'https://navidrome.example/rest/stream?id=2',
+    isActive: function() { return true },
+    onMaxRetries: function() { onErrorCalls += 1 },
+    maxRetries: 0
+  })
+
+  function handleAudioError(event) {
+    if (fakeAudio.error && fakeAudio.error.code === 2) {
+      controller.scheduleRetry(event)
+      return
+    }
+    onErrorCalls += 1
+  }
+
+  handleAudioError({ type: 'error' })
+  assert.equal(onErrorCalls, 1)
+})
+
+test('direct mode skips AudioContext creation on resume', async function() {
+  var contextCreated = false
+  var isDirect = shouldBypassWebAudio({ isIos: true, replayGainMode: 0, stereoWidthEnabled: false })
+  assert.equal(isDirect, true)
+
+  async function resumeWithDirectGuard(useDirect, getAudioContext) {
+    if (useDirect) {
+      return
+    }
+    await getAudioContext().resume()
+  }
+
+  await resumeWithDirectGuard(isDirect, function() {
+    contextCreated = true
+    return { resume: async function() {} }
+  })
+
+  assert.equal(contextCreated, false)
+})

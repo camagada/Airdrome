@@ -449,6 +449,10 @@ AudioController.prototype.play = async function() {
  * @returns {Promise<void>}
  */
 AudioController.prototype.resume = async function() {
+  if (this.shouldUseDirectAudio() || (this.pipeline && this.pipeline.isDirect)) {
+    return
+  }
+
   await this.getAudioContext().resume()
   console.info('audio.resume()')
 }
@@ -573,7 +577,8 @@ AudioController.prototype.loadTrack = async function(options) {
   this._stallController = stallController
 
   audio.onerror = function(event) {
-    if (audio.error && audio.error.code === 2 && stallController.scheduleRetry(event)) {
+    if (audio.error && audio.error.code === 2) {
+      stallController.scheduleRetry(event)
       return
     }
     self.onerror(event)
