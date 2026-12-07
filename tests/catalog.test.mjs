@@ -30,7 +30,13 @@ import {
   withCacheBuster
 } from '../src/shared/cacheHelpers.js'
 import { parseEnvFile } from '../scripts/sync-catalog.mjs'
-import { refreshAlbumCover, applyCustomCover, resetAlbumCoverOverride } from '../src/shared/refreshCover.js'
+import {
+  refreshAlbumCover,
+  applyCustomCover,
+  resetAlbumCoverOverride,
+  applyArtistCustomCover,
+  resetArtistCoverOverride
+} from '../src/shared/refreshCover.js'
 import {
   upgradeItunesArtworkUrl,
   parseItunesResults,
@@ -40,7 +46,10 @@ import {
 import {
   setCoverOverride,
   getCoverOverride,
-  removeCoverOverride
+  removeCoverOverride,
+  setArtistCoverOverride,
+  getArtistCoverOverride,
+  removeArtistCoverOverride
 } from '../src/shared/coverOverrides.js'
 
 test('extractGenreKeys extracts unique genres from genres array or string', function() {
@@ -662,4 +671,61 @@ test('resetAlbumCoverOverride falls back to getAlbumDetails when offline', async
   assert.ok(restored.image.includes('https://subsonic/rest/getCoverArt?id=cov1&size=300'))
   assert.equal(playerStore.track.image, restored.image)
   assert.equal(playerStore.queue[0].image, restored.image)
+})
+
+test('artist coverOverrides, applyArtistCustomCover and resetArtistCoverOverride work offline', async function() {
+  var storeMap = new Map()
+  var mockStorage = {
+    getItem: function(k) { return storeMap.has(k) ? storeMap.get(k) : null },
+    setItem: function(k, v) { storeMap.set(k, String(v)) }
+  }
+
+  // Isolate artist overrides from album overrides with the same ID
+  setCoverOverride({ albumId: 'same-id', url: 'https://album/cover.jpg' }, mockStorage)
+  setArtistCoverOverride('same-id', 'https://artist/photo.jpg', mockStorage)
+  assert.equal(getCoverOverride({ albumId: 'same-id' }, mockStorage), 'https://album/cover.jpg')
+  assert.equal(getArtistCoverOverride('same-id', mockStorage), 'https://artist/photo.jpg')
+
+  var clearedCache = false
+  var invalidated = []
+  var applied = await applyArtistCustomCover({
+    artist: { id: 'ar1', name: 'Legião Urbana', coverArt: 'ar-cov', image: 'https://subsonic/ar1' },
+    imageUrl: 'https://itunes/600x600bb.jpg',
+    api: { clearArtistsCache: function() { clearedCache = true } },
+    cacheStore: { invalidateCoverArtCache: async function(ids) { invalidated = ids } },
+    storage: mockStorage
+  })
+
+  assert.equal(clearedCache, true)
+  assert.deepEqual(invalidated, ['ar1', 'ar-cov'])
+  assert.equal(applied.image, 'https://itunes/600x600bb.jpg')
+  assert.equal(getArtistCoverOverride('ar1', mockStorage), 'https://itunes/600x600bb.jpg')
+
+  var restored = await resetArtistCoverOverride({
+    artistId: 'ar1',
+    coverArt: 'ar-cov',
+    api: {
+      clearArtistsCache: function() {},
+      refreshArtistDetails: async function() {
+        throw new Error('Offline')
+      },
+      getArtistDetails: async function() {
+        return {
+          id: 'ar1',
+          name: 'Legião Urbana',
+          image: 'https://subsonic/rest/getCoverArt?id=ar-cov&size=300'
+        }
+      }
+    },
+    cacheStore: { invalidateCoverArtCache: async function() {} },
+    storage: mockStorage
+  })
+
+  assert.equal(getArtistCoverOverride('ar1', mockStorage), null)
+  assert.ok(restored.image.includes('https://subsonic/rest/getCoverArt?id=ar-cov&size=300'))
+  assert.ok(restored.image.includes('_cb='))
+
+  removeArtistCoverOverride('same-id', mockStorage)
+  assert.equal(getArtistCoverOverride('same-id', mockStorage), null)
+  assert.equal(getCoverOverride({ albumId: 'same-id' }, mockStorage), 'https://album/cover.jpg')
 })

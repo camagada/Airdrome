@@ -172,6 +172,7 @@
     props: {
       visible: { type: Boolean, required: true },
       album: { type: Object, default: null },
+      artist: { type: Object, default: null },
       fallbackArtist: { type: String, default: '' },
       fallbackAlbum: { type: String, default: '' },
       applying: { type: Boolean, default: false },
@@ -190,6 +191,10 @@
       var searchToken = 0
 
       var artistName = computed(function () {
+        if (props.artist && props.artist.name) {
+          return props.artist.name
+        }
+
         if (props.album && props.album.artists && props.album.artists.length && props.album.artists[0].name) {
           return props.album.artists[0].name
         }

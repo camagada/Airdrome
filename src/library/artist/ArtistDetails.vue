@@ -53,9 +53,12 @@
           <ExternalLink :href="listenBrainzUrl" class="btn btn-link header-buttons" title="MusicBrainz">
             <IconMusicBrainz />
           </ExternalLink>
-          <OverflowMenu v-if="artist.trackCount > 0" direction="up" variant="transparent" class="header-buttons">
-            <TrackMenuItem icon="plus" class="on-top" @click="addToPlaylist">
+          <OverflowMenu direction="up" variant="transparent" class="header-buttons">
+            <TrackMenuItem v-if="artist.trackCount > 0" icon="plus" class="on-top" @click="addToPlaylist">
               Playlist
+            </TrackMenuItem>
+            <TrackMenuItem icon="refresh" class="on-top" @click="refreshCover">
+              Refresh cover
             </TrackMenuItem>
           </OverflowMenu>
         </div>
@@ -116,6 +119,15 @@
         @close="showPlaylistModal = false"
       />
     </Teleport>
+
+    <ChooseCoverModal
+      :visible="showCoverModal"
+      :artist="artist"
+      :applying="isRefreshingCover"
+      @close="showCoverModal = false"
+      @apply="onApplyCover"
+      @reset="onResetCover"
+    />
   </div>
 </template>
 <script>
@@ -124,16 +136,19 @@
   import ArtistList from '@/library/artist/ArtistList.vue'
   import TrackList from '@/library/track/TrackList.vue'
   import EditPlaylistModal from '@/library/playlist/EditPlaylistModal.vue'
+  import ChooseCoverModal from '@/library/album/ChooseCoverModal.vue'
   import { useFavouriteStore } from '@/library/favourite/store'
   import { usePlaylistStore } from '@/library/playlist/store'
   import { useMainStore } from '@/shared/store'
   import { usePlayerStore } from '@/player/store'
+  import { useCacheStore } from '@/shared/cache'
   import IconMusicBrainz from '@/shared/components/IconMusicBrainz.vue'
   import { useRadioStore } from '@/player/radio'
   import { longPressTooltip } from '@/shared/tooltips'
   import { useLoader } from '@/shared/loader'
   import { getArtistListenBrainzUrl } from '@/shared/musicbrainz'
   import { pickArtistHeroImage } from '@/shared/catalogHelpers'
+  import { applyArtistCustomCover, resetArtistCoverOverride } from '@/shared/refreshCover'
 
   export default defineComponent({
     components: {
@@ -142,6 +157,7 @@
       ArtistList: ArtistList,
       TrackList: TrackList,
       EditPlaylistModal: EditPlaylistModal,
+      ChooseCoverModal: ChooseCoverModal,
     },
 
     directives: {
@@ -158,6 +174,7 @@
       var favouriteStore = useFavouriteStore()
       var playlistStore = usePlaylistStore()
       var playerStore = usePlayerStore()
+      var cacheStore = useCacheStore()
       var loader = useLoader()
       var radioStore = useRadioStore()
 
@@ -300,6 +317,71 @@
         }
       }
 
+      var showCoverModal = ref(false)
+      var isRefreshingCover = ref(false)
+
+      function refreshCover() {
+        showCoverModal.value = true
+      }
+
+      async function onApplyCover(candidate) {
+        if (!artist.value || !candidate || !candidate.imageUrl || isRefreshingCover.value) {
+          return
+        }
+
+        isRefreshingCover.value = true
+        loader.showLoading()
+
+        try {
+          var updated = await applyArtistCustomCover({
+            artist: artist.value,
+            imageUrl: candidate.imageUrl,
+            api: api,
+            cacheStore: cacheStore
+          })
+
+          if (updated) {
+            artist.value = updated
+          }
+
+          showCoverModal.value = false
+        } catch (error) {
+          console.error('[ArtistDetails] Failed to apply custom cover:', error)
+        } finally {
+          isRefreshingCover.value = false
+          loader.hideLoading()
+        }
+      }
+
+      async function onResetCover() {
+        if (isRefreshingCover.value) {
+          return
+        }
+
+        isRefreshingCover.value = true
+        loader.showLoading()
+
+        try {
+          var restored = await resetArtistCoverOverride({
+            artistId: props.id,
+            coverArt: artist.value ? artist.value.coverArt : null,
+            api: api,
+            cacheStore: cacheStore
+          })
+
+          if (restored) {
+            artist.value = restored
+          }
+
+          showCoverModal.value = false
+        } catch (error) {
+          console.error('[ArtistDetails] Failed to reset cover:', error)
+        } finally {
+          isRefreshingCover.value = false
+          loader.hideLoading()
+        }
+      }
+
       // Fetch artist details
       async function fetchArtist() {
         loader.showLoading()
@@ -338,6 +420,11 @@
         createPlaylist: createPlaylist,
         showPlaylistModal: showPlaylistModal,
         playlistDraft: playlistDraft,
+        showCoverModal: showCoverModal,
+        isRefreshingCover: isRefreshingCover,
+        refreshCover: refreshCover,
+        onApplyCover: onApplyCover,
+        onResetCover: onResetCover,
         listenBrainzUrl: listenBrainzUrl,
       }
     },

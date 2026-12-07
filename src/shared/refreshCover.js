@@ -4,7 +4,7 @@
 // cover art, invalidate cached entries and update matching tracks in the player/queue.
 
 import { withCacheBuster } from './cacheHelpers.js'
-import { setCoverOverride, removeCoverOverride } from './coverOverrides.js'
+import { setCoverOverride, removeCoverOverride, setArtistCoverOverride, removeArtistCoverOverride } from './coverOverrides.js'
 
 function syncAlbumAndPlayerImages(album, albumId, imageUrl, playerStore) {
   if (album) {
@@ -193,4 +193,105 @@ export async function resetAlbumCoverOverride(params) {
   }
 
   return freshAlbum
+}
+
+/**
+ * Persist a custom cover/photo URL for an artist and clear the artists cache.
+ *
+ * @param {Object} params
+ * @param {Object} params.artist
+ * @param {string} params.imageUrl
+ * @param {Object} [params.api]
+ * @param {Object} [params.cacheStore]
+ * @param {Storage} [params.storage]
+ * @returns {Promise<Object|null>}
+ */
+export async function applyArtistCustomCover(params) {
+  var artist = params.artist
+  var imageUrl = params.imageUrl
+  var api = params.api
+  var cacheStore = params.cacheStore
+  var storage = params.storage
+
+  if (!artist || !artist.id || !imageUrl) {
+    return null
+  }
+
+  var artistId = String(artist.id)
+
+  setArtistCoverOverride(artistId, imageUrl, storage)
+
+  if (api && api.clearArtistsCache) {
+    api.clearArtistsCache()
+  }
+
+  if (cacheStore && cacheStore.invalidateCoverArtCache) {
+    var coverIds = [artistId]
+
+    if (artist.coverArt) {
+      coverIds.push(String(artist.coverArt))
+    }
+
+    await cacheStore.invalidateCoverArtCache(coverIds)
+  }
+
+  return Object.assign({}, artist, { image: imageUrl })
+}
+
+/**
+ * Remove any custom cover override for an artist and restore the Subsonic/default
+ * image (with offline fallback to `api.getArtistDetails`).
+ *
+ * @param {Object} params
+ * @param {string} params.artistId
+ * @param {string|null} [params.coverArt]
+ * @param {Object} params.api
+ * @param {Object} [params.cacheStore]
+ * @param {Storage} [params.storage]
+ * @returns {Promise<Object|null>}
+ */
+export async function resetArtistCoverOverride(params) {
+  var artistId = params.artistId
+  var coverArt = params.coverArt
+  var api = params.api
+  var cacheStore = params.cacheStore
+  var storage = params.storage
+
+  if (!artistId) {
+    return null
+  }
+
+  removeArtistCoverOverride(artistId, storage)
+
+  if (api && api.clearArtistsCache) {
+    api.clearArtistsCache()
+  }
+
+  var freshArtist = null
+
+  try {
+    if (api.refreshArtistDetails) {
+      freshArtist = await api.refreshArtistDetails(artistId)
+    } else {
+      freshArtist = await api.getArtistDetails(artistId)
+    }
+  } catch (err) {
+    freshArtist = await api.getArtistDetails(artistId)
+  }
+
+  if (cacheStore && cacheStore.invalidateCoverArtCache) {
+    var coverIds = [String(artistId)]
+
+    if (coverArt) {
+      coverIds.push(String(coverArt))
+    }
+
+    await cacheStore.invalidateCoverArtCache(coverIds)
+  }
+
+  if (freshArtist && freshArtist.image && freshArtist.image.indexOf('/rest/getCoverArt') !== -1) {
+    freshArtist.image = withCacheBuster(freshArtist.image, Date.now())
+  }
+
+  return freshArtist
 }

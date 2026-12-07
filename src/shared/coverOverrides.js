@@ -27,7 +27,7 @@ export function loadCoverOverrides(storage) {
     return memoryCache
   }
 
-  var empty = { albums: {}, covers: {} }
+  var empty = { albums: {}, covers: {}, artists: {} }
 
   if (!store) {
     return empty
@@ -47,7 +47,8 @@ export function loadCoverOverrides(storage) {
     var parsed = JSON.parse(raw)
     var data = {
       albums: parsed && parsed.albums && typeof parsed.albums === 'object' ? parsed.albums : {},
-      covers: parsed && parsed.covers && typeof parsed.covers === 'object' ? parsed.covers : {}
+      covers: parsed && parsed.covers && typeof parsed.covers === 'object' ? parsed.covers : {},
+      artists: parsed && parsed.artists && typeof parsed.artists === 'object' ? parsed.artists : {}
     }
 
     if (!storage) {
@@ -110,16 +111,20 @@ export function getCoverOverride(keys, storage) {
  * @param {Storage} [storage]
  * @returns {void}
  */
+function cloneOverrides(data) {
+  return {
+    albums: Object.assign({}, data.albums),
+    covers: Object.assign({}, data.covers),
+    artists: Object.assign({}, data.artists)
+  }
+}
+
 export function setCoverOverride(params, storage) {
   if (!params || !params.url) {
     return
   }
 
-  var data = loadCoverOverrides(storage)
-  var next = {
-    albums: Object.assign({}, data.albums),
-    covers: Object.assign({}, data.covers)
-  }
+  var next = cloneOverrides(loadCoverOverrides(storage))
 
   if (params.albumId) {
     next.albums[String(params.albumId)] = params.url
@@ -144,11 +149,7 @@ export function removeCoverOverride(keys, storage) {
     return
   }
 
-  var data = loadCoverOverrides(storage)
-  var next = {
-    albums: Object.assign({}, data.albums),
-    covers: Object.assign({}, data.covers)
-  }
+  var next = cloneOverrides(loadCoverOverrides(storage))
 
   if (keys.albumId) {
     delete next.albums[String(keys.albumId)]
@@ -158,5 +159,56 @@ export function removeCoverOverride(keys, storage) {
     delete next.covers[String(keys.coverArt)]
   }
 
+  saveCoverOverrides(next, storage)
+}
+
+/**
+ * Look up a custom cover/photo URL for an artist.
+ *
+ * @param {string|null|undefined} artistId
+ * @param {Storage} [storage]
+ * @returns {string|null}
+ */
+export function getArtistCoverOverride(artistId, storage) {
+  if (!artistId) {
+    return null
+  }
+
+  var data = loadCoverOverrides(storage)
+  return data.artists[String(artistId)] || null
+}
+
+/**
+ * Persist a custom cover/photo URL for an artist (isolated from album IDs).
+ *
+ * @param {string} artistId
+ * @param {string} url
+ * @param {Storage} [storage]
+ * @returns {void}
+ */
+export function setArtistCoverOverride(artistId, url, storage) {
+  if (!artistId || !url) {
+    return
+  }
+
+  var next = cloneOverrides(loadCoverOverrides(storage))
+  next.artists[String(artistId)] = url
+  saveCoverOverrides(next, storage)
+}
+
+/**
+ * Remove any custom cover/photo override for an artist.
+ *
+ * @param {string} artistId
+ * @param {Storage} [storage]
+ * @returns {void}
+ */
+export function removeArtistCoverOverride(artistId, storage) {
+  if (!artistId) {
+    return
+  }
+
+  var next = cloneOverrides(loadCoverOverrides(storage))
+  delete next.artists[String(artistId)]
   saveCoverOverrides(next, storage)
 }

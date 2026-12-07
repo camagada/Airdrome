@@ -29,10 +29,17 @@ import {
   buildCompactTrack
 } from '@/shared/catalogHelpers'
 import { useLibrarySyncStore } from '@/shared/librarySync'
+import { getArtistCoverOverride } from '@/shared/coverOverrides'
 
 function enrichArtist(artist) {
   if (!artist) {
     return artist
+  }
+
+  var override = getArtistCoverOverride(artist.id)
+
+  if (override) {
+    return Object.assign({}, artist, { image: override })
   }
 
   var syncStore = useLibrarySyncStore()
@@ -46,9 +53,7 @@ function enrichArtist(artist) {
 }
 
 function enrichArtistsList(artists) {
-  var syncStore = useLibrarySyncStore()
-
-  if (!syncStore.artistImagesEnabled || !artists || !artists.length) {
+  if (!artists || !artists.length) {
     return artists
   }
 
@@ -452,6 +457,31 @@ export var libraryMethods = {
       // Fallback to Subsonic API
     }
 
+    var info2Promise = this.fetch('rest/getArtistInfo2', { id: id })
+    var artistResponse = await this.fetch('rest/getArtist', { id: id })
+    var artist = artistResponse.artist
+    var topSongsResponse = await this.fetch('rest/getTopSongs', { artist: artist.name })
+    var topSongs = undefined
+
+    if (topSongsResponse.topSongs != null) {
+      topSongs = topSongsResponse.topSongs.song
+    }
+
+    var info2Response = await info2Promise
+    var info2 = info2Response.artistInfo2
+
+    return enrichArtist(this.normalizeArtist(
+      Object.assign({}, info2, artist, { album: artist.album, topSongs: topSongs })
+    ))
+  },
+
+  /**
+   * Fetch fresh artist details directly from Subsonic (bypassing `library-cache-v1`).
+   *
+   * @param {string} id
+   * @returns {Promise<Artist>}
+   */
+  refreshArtistDetails: async function(id) {
     var info2Promise = this.fetch('rest/getArtistInfo2', { id: id })
     var artistResponse = await this.fetch('rest/getArtist', { id: id })
     var artist = artistResponse.artist
