@@ -65,8 +65,8 @@
     padding-bottom: 16px;
     width: 190px;
     position: sticky;
-    top: 46px;
-    max-height: calc(100vh - 136px);
+    top: 56px;
+    max-height: calc(100vh - 146px);
     overflow-y: auto;
     overscroll-behavior: contain;
     scrollbar-width: thin;
@@ -113,8 +113,8 @@
   .offcanvas-panel {
     width: 50%;
     max-width: 280px;
-    height: calc(100% - 46px);
-    margin-top: 46px;
+    height: calc(100% - 56px);
+    margin-top: 56px;
     background: var(--theme-elevation-0);
     overflow-y: auto;
     padding-bottom: 140px;

@@ -1,43 +1,82 @@
 // TopNav.vue
 <template>
-  <div class="top-nav">
-    <div class="top-nav-shape elevated d-flex justify-content-between align-items-center pb-2 pt-2">
-      <div class="d-flex align-items-center">
-        <button
-          v-longpress-tooltip
-          class="btn btn-transparent flex-grow-1 flex-md-grow-0 ml-1"
-          title="Home"
-          @click="handleLogoClick"
-        >
-          <div class="logo-wrapper">
-            <div :class="['logo-mask', { spinning: isPlaying }]"></div>
-          </div>
-        </button>
-        <div class="brand-title mr-2">
-          AIRDROME
-        </div>
-      </div>
+  <header class="top-nav">
+    <div class="top-nav-left">
+      <button
+        v-longpress-tooltip
+        type="button"
+        class="logo-btn"
+        title="Home"
+        aria-label="Home"
+        @click="handleLogoClick"
+      >
+        <span class="logo-wrapper">
+          <span :class="['logo-mask', { spinning: isPlaying }]" />
+        </span>
+        <span class="brand-title d-none d-md-inline">AIRDROME</span>
+      </button>
 
-      <div class="d-flex align-items-center">
-        <SearchForm class="flex-grow-1 flex-md-grow-0 mx-2" />
+      <div class="nav-arrows d-none d-md-inline-flex">
         <button
-          v-if="store.username"
-          v-longpress-tooltip
           type="button"
-          class="btn btn-transparent px-2"
-          title="Settings"
-          @click="store.showSettings()"
+          class="top-icon-btn"
+          title="Back"
+          aria-label="Back"
+          @click="goBack"
         >
-          <Icon icon="sliders" color="var(--bs-secondary)" />
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <polyline points="15 18 9 12 15 6" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          class="top-icon-btn"
+          title="Forward"
+          aria-label="Forward"
+          @click="goForward"
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <polyline points="9 18 15 12 9 6" />
+          </svg>
         </button>
       </div>
     </div>
-  </div>
+
+    <div class="top-nav-center">
+      <button
+        type="button"
+        class="top-icon-btn"
+        :class="{ active: isDiscoverRoute }"
+        title="Discover"
+        aria-label="Discover"
+        @click="goHome"
+      >
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M3 10.5 12 3l9 7.5V21a1 1 0 0 1-1 1h-5v-7h-6v7H4a1 1 0 0 1-1-1z" />
+        </svg>
+      </button>
+      <SearchForm />
+    </div>
+
+    <div class="top-nav-right">
+      <button
+        v-if="store.username"
+        v-longpress-tooltip
+        type="button"
+        class="top-icon-btn"
+        title="Settings"
+        aria-label="Settings"
+        @click="store.showSettings()"
+      >
+        <Icon icon="sliders" />
+      </button>
+    </div>
+  </header>
 </template>
 
 <script>
   import { defineComponent, computed } from 'vue'
-  import { useRouter } from 'vue-router'
+  import { useRoute, useRouter } from 'vue-router'
   import SearchForm from '@/library/search/SearchForm.vue'
   import { useMainStore } from '@/shared/store'
   import { usePlayerStore } from '@/player/store'
@@ -51,9 +90,14 @@
       var store = useMainStore()
       var playerStore = usePlayerStore()
       var router = useRouter()
+      var route = useRoute()
 
       var isPlaying = computed(function () {
         return playerStore.isPlaying && playerStore.track !== null
+      })
+
+      var isDiscoverRoute = computed(function () {
+        return route.name === 'discover'
       })
 
       function handleLogoClick() {
@@ -64,10 +108,26 @@
         }
       }
 
+      function goHome() {
+        router.push({ name: 'discover' })
+      }
+
+      function goBack() {
+        router.back()
+      }
+
+      function goForward() {
+        router.forward()
+      }
+
       return {
         store: store,
         isPlaying: isPlaying,
+        isDiscoverRoute: isDiscoverRoute,
         handleLogoClick: handleLogoClick,
+        goHome: goHome,
+        goBack: goBack,
+        goForward: goForward,
       }
     },
   })
@@ -76,60 +136,114 @@
 <style scoped>
   .top-nav {
     position: fixed;
-    inset: 0;
-    background: var(--theme-elevation-0);
-    height: 56px;
-    z-index: 1000;
-  }
-
-  .top-nav-shape {
-    margin: 5px;
-    position: fixed;
     top: 0;
     left: 0;
     right: 0;
-    width: auto;
-    z-index: 1001;
-    height: 46px;
-    border-radius: var(--theme-radius-md);
-    background: var(--theme-elevation-1);
-    border: 1px solid var(--theme-border);
-    box-shadow: var(--theme-shadow-1);
+    height: 56px;
+    padding: 0 16px;
+    background: var(--theme-elevation-0);
+    border-bottom: 1px solid var(--theme-border);
+    display: grid;
+    grid-template-columns: 1fr minmax(240px, 440px) 1fr;
+    align-items: center;
+    gap: 16px;
+    z-index: 1000;
+  }
+
+  .top-nav-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .top-nav-center {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .top-nav-right {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+
+  .logo-btn {
+    background: transparent;
+    border: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    cursor: pointer;
+    padding: 4px;
+    border-radius: 8px;
+    color: var(--bs-secondary);
+  }
+
+  .logo-btn:hover .brand-title {
+    color: var(--theme-text);
+  }
+
+  .logo-wrapper {
+    width: 30px;
+    height: 30px;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    flex-shrink: 0;
   }
 
   .logo-mask {
-    width: 32px;
-    height: 32px;
+    width: 30px;
+    height: 30px;
     background-color: var(--bs-primary);
-
     -webkit-mask: url('@/shared/assets/logo.svg') no-repeat center;
     mask: url('@/shared/assets/logo.svg') no-repeat center;
-
     -webkit-mask-size: contain;
     mask-size: contain;
   }
 
   .brand-title {
-    display: flex;
-    align-items: center;
-    height: 100%;
-    margin: 0;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
     color: var(--bs-secondary);
-    font-weight: 600;
+    transition: color 0.15s ease;
   }
 
-  .logo-wrapper {
+  .nav-arrows {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-left: 4px;
+  }
+
+  .top-icon-btn {
     width: 32px;
     height: 32px;
-    display: flex;
-    justify-content: center;
+    border-radius: 999px;
+    border: 1px solid transparent;
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--bs-secondary-color, #9aa3b2);
+    display: inline-flex;
     align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease;
   }
 
-  .logo-wrapper img {
-    width: 100%;
-    height: 100%;
-    object-fit: contain;
+  .top-icon-btn:hover {
+    background: rgba(255, 255, 255, 0.12);
+    color: var(--theme-text);
+  }
+
+  .top-icon-btn.active {
+    background: rgba(255, 255, 255, 0.1);
+    color: var(--theme-text);
   }
 
   .spinning {
@@ -143,5 +257,13 @@
   @keyframes spin {
     0% { transform: rotate(0deg); }
     100% { transform: rotate(360deg); }
+  }
+
+  @media (max-width: 767.98px) {
+    .top-nav {
+      grid-template-columns: auto 1fr auto;
+      gap: 10px;
+      padding: 0 12px;
+    }
   }
 </style>
