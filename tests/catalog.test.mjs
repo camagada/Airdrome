@@ -53,6 +53,13 @@ import {
   suggestPlaylistName
 } from '../src/library/search/searchPlaylistHelpers.js'
 import {
+  isIosWebKit,
+  shouldBypassWebAudio,
+  computeStreamRetryDelayMs,
+  createAudioContextRecovery,
+  createStallRetryController
+} from '../src/player/audioStability.js'
+import {
   setCoverOverride,
   getCoverOverride,
   removeCoverOverride,
@@ -876,4 +883,143 @@ test('searchPlaylistHelpers extractTrackIds, filterPlaylistsByName and suggestPl
 
   assert.equal(suggestPlaylistName('  flashback  '), 'Flashback')
   assert.equal(suggestPlaylistName('   '), '')
+})
+
+test('isIosWebKit and shouldBypassWebAudio bypass Web Audio on iOS without active effects', function() {
+  assert.equal(isIosWebKit({ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)' }), true)
+  assert.equal(isIosWebKit({ userAgent: 'Mozilla/5.0 (Macintosh)', platform: 'MacIntel', maxTouchPoints: 5 }), true)
+  assert.equal(isIosWebKit({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64)', platform: 'Linux x86_64', maxTouchPoints: 0 }), false)
+
+  assert.equal(shouldBypassWebAudio({ isIos: true, replayGainMode: 0, stereoWidthEnabled: false }), true)
+  assert.equal(shouldBypassWebAudio({ isIos: true, replayGainMode: 1, stereoWidthEnabled: false }), false)
+  assert.equal(shouldBypassWebAudio({ isIos: true, replayGainMode: 0, stereoWidthEnabled: true }), false)
+  assert.equal(shouldBypassWebAudio({ isIos: false, replayGainMode: 0, stereoWidthEnabled: false }), false)
+})
+
+test('createAudioContextRecovery resumes on interrupted/suspended and visibilitychange', async function() {
+  var listeners = {}
+  var resumeCalls = 0
+  var active = true
+  var fakeDoc = {
+    visibilityState: 'hidden',
+    addEventListener: function(name, fn) { listeners[name] = fn },
+    removeEventListener: function(name, fn) {
+      if (listeners[name] === fn) delete listeners[name]
+    }
+  }
+  var fakeContext = {
+    state: 'running',
+    resume: async function() {
+      resumeCalls += 1
+      if (resumeCalls === 2) {
+        throw new Error('NotAllowedError')
+      }
+      fakeContext.state = 'running'
+    }
+  }
+
+  var recovery = createAudioContextRecovery({
+    getContext: function() { return fakeContext },
+    shouldResume: function() { return active },
+    doc: fakeDoc
+  })
+
+  recovery.attachContext(fakeContext)
+
+  fakeContext.state = 'interrupted'
+  fakeContext.onstatechange()
+  await Promise.resolve()
+  assert.equal(resumeCalls, 1)
+
+  // Second resume throws (e.g. gesture required) -> handled gracefully without throwing
+  fakeContext.state = 'suspended'
+  fakeDoc.visibilityState = 'visible'
+  listeners.visibilitychange()
+  await Promise.resolve()
+  assert.equal(resumeCalls, 2)
+
+  // When paused intentionally, do not resume
+  active = false
+  fakeContext.state = 'suspended'
+  fakeContext.onstatechange()
+  await Promise.resolve()
+  assert.equal(resumeCalls, 2)
+
+  recovery.cleanup()
+  assert.equal(listeners.visibilitychange, undefined)
+})
+
+test('createStallRetryController retries preserving currentTime and cancels on stop/pause', function() {
+  var timers = []
+  var cleared = []
+  var loadedCount = 0
+  var playedCount = 0
+  var maxRetriesCalled = 0
+  var active = true
+
+  var fakeAudio = {
+    currentTime: 42.5,
+    src: '',
+    listeners: {},
+    addEventListener: function(name, fn) { fakeAudio.listeners[name] = fn },
+    removeEventListener: function(name, fn) { delete fakeAudio.listeners[name] },
+    load: function() {
+      loadedCount += 1
+      fakeAudio.currentTime = 0
+      if (fakeAudio.listeners.loadedmetadata) {
+        fakeAudio.listeners.loadedmetadata()
+      }
+    },
+    play: function() {
+      playedCount += 1
+      return Promise.resolve()
+    }
+  }
+
+  var controller = createStallRetryController({
+    audio: fakeAudio,
+    streamUrl: 'https://navidrome.example/rest/stream?id=1',
+    isActive: function() { return active },
+    onMaxRetries: function() { maxRetriesCalled += 1 },
+    maxRetries: 2,
+    baseDelayMs: 500,
+    setTimer: function(fn, delay) {
+      var id = timers.length + 1
+      timers.push({ id: id, fn: fn, delay: delay })
+      return id
+    },
+    clearTimer: function(id) {
+      cleared.push(id)
+    }
+  })
+
+  assert.equal(computeStreamRetryDelayMs(1, 500), 500)
+  assert.equal(computeStreamRetryDelayMs(2, 500), 1000)
+
+  // First stall schedules retry #1
+  assert.equal(controller.scheduleRetry({ type: 'stalled' }), true)
+  assert.equal(timers.length, 1)
+  assert.equal(timers[0].delay, 500)
+
+  // Fire timer #1 -> reloads stream and restores currentTime 42.5
+  timers[0].fn()
+  assert.equal(loadedCount, 1)
+  assert.equal(playedCount, 1)
+  assert.equal(fakeAudio.currentTime, 42.5)
+
+  // Second stall schedules retry #2 and cancel clears it
+  assert.equal(controller.scheduleRetry({ type: 'stalled' }), true)
+  assert.equal(timers.length, 2)
+  assert.equal(timers[1].delay, 1000)
+  controller.cancel()
+  assert.deepEqual(cleared, [2])
+
+  // Exceeding maxRetries triggers onMaxRetries
+  assert.equal(controller.scheduleRetry({ type: 'stalled' }), false)
+  assert.equal(maxRetriesCalled, 1)
+
+  // Reset restores retry budget
+  controller.reset()
+  assert.equal(controller.getRetryCount(), 0)
+  assert.equal(controller.scheduleRetry({ type: 'stalled' }), true)
 })

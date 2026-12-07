@@ -7,6 +7,12 @@
 import { sleep } from '@/shared/utils'
 import { useCacheStore } from '@/shared/cache'
 import { createStereoWidth } from './stereoWidth'
+import {
+  isIosWebKit,
+  shouldBypassWebAudio,
+  createAudioContextRecovery,
+  createStallRetryController
+} from './audioStability'
 
 // ---------------------------------------------------------------------------
 // ReplayGain
@@ -82,8 +88,24 @@ export function AudioController() {
   this.replayGainMode = ReplayGainMode.None
   this.replayGain = null
   this.stereoWidthEnabled = false
+  this.volume = 1
+  this._intentionallyPaused = false
+  this._stallController = null
   this._context = null
   this.pipeline = null
+
+  var self = this
+  this._contextRecovery = createAudioContextRecovery({
+    getContext: function() {
+      return self._context
+    },
+    shouldResume: function() {
+      return !self._intentionallyPaused &&
+        !!self.pipeline &&
+        !self.pipeline.isDirect &&
+        !self.pipeline.audio.paused
+    }
+  })
 
   // Callbacks assigned by the player store.
   this.ontimeupdate = function() {}
@@ -251,13 +273,45 @@ AudioController.prototype.discardPreload = function(resetUrl) {
 // ---------------------------------------------------------------------------
 
 /**
+ * Return true when iOS should play directly via HTMLAudioElement without Web Audio.
+ *
+ * @returns {boolean}
+ */
+AudioController.prototype.shouldUseDirectAudio = function() {
+  return shouldBypassWebAudio({
+    isIos: isIosWebKit(),
+    replayGainMode: this.replayGainMode,
+    stereoWidthEnabled: this.stereoWidthEnabled
+  })
+}
+
+/**
+ * Cancel any pending stream stall retry timer.
+ *
+ * @returns {void}
+ */
+AudioController.prototype._cancelStallRetry = function() {
+  if (this._stallController) {
+    this._stallController.cancel()
+  }
+}
+
+/**
  * Set master volume (0-1).
  *
  * @param {number} value
  * @returns {void}
  */
 AudioController.prototype.setVolume = function(value) {
-  this.getActivePipeline().volumeNode.gain.value = value
+  this.volume = value
+
+  var pipeline = this.getActivePipeline()
+
+  if (pipeline.isDirect) {
+    pipeline.audio.volume = value
+  } else {
+    pipeline.volumeNode.gain.value = value
+  }
 }
 
 /**
@@ -268,9 +322,16 @@ AudioController.prototype.setVolume = function(value) {
  */
 AudioController.prototype.setReplayGainMode = function(value) {
   this.replayGainMode = value
-  this.getActivePipeline().replayGainNode.gain.value = this.replayGainFactor()
 
-  var normalizer = this.getActivePipeline().normalizerNode
+  var pipeline = this.getActivePipeline()
+
+  if (pipeline.isDirect) {
+    return
+  }
+
+  pipeline.replayGainNode.gain.value = this.replayGainFactor()
+
+  var normalizer = pipeline.normalizerNode
 
   if (value === ReplayGainMode.None) {
     normalizer.threshold.value = 0
@@ -301,7 +362,7 @@ AudioController.prototype.setReplayGainMode = function(value) {
 AudioController.prototype.setStereoWidthEnabled = function(value) {
   this.stereoWidthEnabled = value === true
 
-  if (this.pipeline) {
+  if (this.pipeline && !this.pipeline.isDirect && this.pipeline.stereoWidth) {
     this.pipeline.stereoWidth.setEnabled(this.stereoWidthEnabled)
   }
 }
@@ -316,6 +377,8 @@ AudioController.prototype.setStereoWidthEnabled = function(value) {
  * @returns {Promise<void>}
  */
 AudioController.prototype.stop = async function() {
+  this._intentionallyPaused = true
+  this._cancelStallRetry()
   await this.pause()
 
   this.changeToken += 1
@@ -338,6 +401,9 @@ AudioController.prototype.stop = async function() {
  * @returns {Promise<void>}
  */
 AudioController.prototype.pause = async function() {
+  this._intentionallyPaused = true
+  this._cancelStallRetry()
+
   var audio = this.getActivePipeline().audio
 
   await this.fadeOut(this.fadeTime)
@@ -351,6 +417,17 @@ AudioController.prototype.pause = async function() {
  * @returns {Promise<void>}
  */
 AudioController.prototype.play = async function() {
+  this._intentionallyPaused = false
+
+  var pipeline = this.getActivePipeline()
+
+  if (pipeline.isDirect) {
+    pipeline.audio.volume = this.volume
+    await pipeline.audio.play()
+    console.info('audio.play() direct')
+    return
+  }
+
   var context = this.getAudioContext()
 
   if (context.state !== 'running') {
@@ -361,7 +438,7 @@ AudioController.prototype.play = async function() {
     }
   }
 
-  await this.getActivePipeline().audio.play()
+  await pipeline.audio.play()
   await this.fadeIn(this.fadeTime / 2)
   console.info('audio.play()', context.state)
 }
@@ -427,6 +504,8 @@ AudioController.prototype.loadTrack = async function(options) {
   var token = this.changeToken + 1
 
   this.changeToken = token
+  this._cancelStallRetry()
+  this._intentionallyPaused = options.paused === true
 
   if (options.replayGain != null) {
     this.replayGain = options.replayGain
@@ -454,14 +533,11 @@ AudioController.prototype.loadTrack = async function(options) {
     console.info('audio.setBuffer(1):', cachedUrl)
   }
 
-  var volume = 1
-
-  if (this.pipeline) {
-    volume = this.pipeline.volumeNode.gain.value
-  }
-  var nextPipeline = createPipeline(this.getAudioContext(), {
+  var useDirect = this.shouldUseDirectAudio()
+  var nextPipeline = createPipeline(useDirect ? null : this.getAudioContext(), {
+    direct: useDirect,
     audio: this.buffer,
-    volume: volume,
+    volume: this.volume,
     replayGain: this.replayGainFactor(),
     stereoWidth: this.stereoWidthEnabled
   })
@@ -480,11 +556,33 @@ AudioController.prototype.loadTrack = async function(options) {
   this.setReplayGainMode(this.replayGainMode)
 
   var audio = this.getActivePipeline().audio
+  var stallController = createStallRetryController({
+    audio: audio,
+    streamUrl: cachedUrl || currentUrl,
+    isActive: function() {
+      return token === self.changeToken &&
+        !self._intentionallyPaused &&
+        self.pipeline === nextPipeline
+    },
+    onMaxRetries: function(event) {
+      self.onerror(event)
+    }
+  })
+
+  nextPipeline.stallController = stallController
+  this._stallController = stallController
 
   audio.onerror = function(event) {
+    if (audio.error && audio.error.code === 2 && stallController.scheduleRetry(event)) {
+      return
+    }
     self.onerror(event)
   }
+  audio.onstalled = function(event) {
+    stallController.scheduleRetry(event)
+  }
   audio.onended = function() {
+    stallController.cancel()
     self.onended()
   }
   audio.onpause = function() {
@@ -494,6 +592,7 @@ AudioController.prototype.loadTrack = async function(options) {
     self.onplay()
   }
   audio.onplaying = function() {
+    stallController.reset()
     self.onplaying()
   }
   audio.onwaiting = function() {
@@ -556,7 +655,11 @@ AudioController.prototype.loadTrack = async function(options) {
  */
 AudioController.prototype.getActivePipeline = function() {
   if (!this.pipeline) {
-    this.pipeline = createPipeline(this.getAudioContext(), {
+    var useDirect = this.shouldUseDirectAudio()
+
+    this.pipeline = createPipeline(useDirect ? null : this.getAudioContext(), {
+      direct: useDirect,
+      volume: this.volume,
       stereoWidth: this.stereoWidthEnabled
     })
   }
@@ -573,9 +676,7 @@ AudioController.prototype.getAudioContext = function() {
   if (!this._context) {
     var context = new AudioContext()
     console.info('[ctx] created:', context.state)
-    context.onstatechange = function() {
-      console.info('[ctx] state ->', context.state)
-    }
+    this._contextRecovery.attachContext(context)
     this._context = context
   }
 
@@ -603,8 +704,16 @@ AudioController.prototype.replacePipeline = function(next) {
  * @returns {void}
  */
 AudioController.prototype.disposePipeline = function(pipeline) {
+  if (pipeline.stallController) {
+    pipeline.stallController.cancel()
+    if (this._stallController === pipeline.stallController) {
+      this._stallController = null
+    }
+  }
+
   pipeline.audio.onended = null
   pipeline.audio.onerror = null
+  pipeline.audio.onstalled = null
   pipeline.audio.onpause = null
   pipeline.audio.onplay = null
   pipeline.audio.ontimeupdate = null
@@ -624,8 +733,14 @@ AudioController.prototype.disposePipeline = function(pipeline) {
  * @returns {Promise<void>}
  */
 AudioController.prototype.fadeIn = function(duration) {
+  var pipeline = this.getActivePipeline()
+
+  if (pipeline.isDirect) {
+    return Promise.resolve()
+  }
+
   var length = duration || 0
-  var gain = this.getActivePipeline().fadeNode.gain
+  var gain = pipeline.fadeNode.gain
   var now = this.getAudioContext().currentTime
 
   gain.cancelScheduledValues(0)
@@ -642,8 +757,14 @@ AudioController.prototype.fadeIn = function(duration) {
  * @returns {Promise<void>}
  */
 AudioController.prototype.fadeOut = function(duration) {
+  var pipeline = this.getActivePipeline()
+
+  if (pipeline.isDirect) {
+    return Promise.resolve()
+  }
+
   var length = duration || 0
-  var gain = this.getActivePipeline().fadeNode.gain
+  var gain = pipeline.fadeNode.gain
   var now = this.getAudioContext().currentTime
 
   gain.cancelScheduledValues(0)
@@ -713,6 +834,29 @@ function createPipeline(context, options) {
 
   audio.playbackRate = 1
 
+  if (settings.direct) {
+    audio.volume = volume
+
+    return {
+      audio: audio,
+      isDirect: true,
+      volumeNode: null,
+      replayGainNode: null,
+      fadeNode: null,
+      stereoWidth: null,
+      normalizerNode: null,
+      dispose: function() {
+        audio.pause()
+        audio.src = ''
+        try {
+          audio.load()
+        } catch (error) {
+          // Ignore cleanup errors.
+        }
+      }
+    }
+  }
+
   var source = context.createMediaElementSource(audio)
   var volumeNode = context.createGain()
   var replayGainNode = context.createGain()
@@ -755,6 +899,7 @@ function createPipeline(context, options) {
 
   return {
     audio: audio,
+    isDirect: false,
     volumeNode: volumeNode,
     replayGainNode: replayGainNode,
     fadeNode: fadeNode,
