@@ -20,6 +20,7 @@ import {
   resolveArtistImage
 } from '../src/shared/catalogHelpers.js'
 import { computeVirtualRange } from '../src/shared/useVirtualWindow.js'
+import { parseRetryAfterMs, computeBackoffMs } from '../src/shared/cacheHelpers.js'
 import { parseEnvFile } from '../scripts/sync-catalog.mjs'
 
 test('extractGenreKeys extracts unique genres from genres array or string', function() {
@@ -268,4 +269,27 @@ test('resolveArtistImage respects enabled flag and preserves server cover', func
     resolveArtistImage({ id: 'ar2', image: undefined }, imagesMap, false),
     undefined
   )
+})
+
+test('parseRetryAfterMs parses delta-seconds, HTTP dates and invalid headers', function() {
+  var now = Date.UTC(2026, 11, 7, 12, 0, 0)
+
+  assert.equal(parseRetryAfterMs(null, now), null)
+  assert.equal(parseRetryAfterMs('', now), null)
+  assert.equal(parseRetryAfterMs('invalid', now), null)
+  assert.equal(parseRetryAfterMs('5', now), 5000)
+  assert.equal(parseRetryAfterMs(' 2.5 ', now), 2500)
+  assert.equal(parseRetryAfterMs('Mon, 07 Dec 2026 12:00:10 GMT', now), 10000)
+  assert.equal(parseRetryAfterMs('Mon, 07 Dec 2026 11:59:50 GMT', now), 0)
+})
+
+test('computeBackoffMs honors Retry-After and falls back to capped exponential backoff', function() {
+  var now = Date.UTC(2026, 11, 7, 12, 0, 0)
+
+  assert.equal(computeBackoffMs(1, '4', now), 4000)
+  assert.equal(computeBackoffMs(1, '120', now), 30000)
+  assert.equal(computeBackoffMs(1, null, now), 2000)
+  assert.equal(computeBackoffMs(2, null, now), 4000)
+  assert.equal(computeBackoffMs(3, null, now), 8000)
+  assert.equal(computeBackoffMs(6, null, now), 30000)
 })

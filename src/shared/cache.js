@@ -6,6 +6,7 @@
 
 import { defineStore } from 'pinia'
 import { sleep } from '@/shared/utils'
+import { computeBackoffMs } from '@/shared/cacheHelpers'
 
 var CACHE_NAME = 'audio-cache-v1'
 
@@ -19,7 +20,9 @@ var MAX_CACHE_SIZE_BYTES = 3 * 1024 * 1024 * 1024 // 3 GB
 // the SW owns opportunistic cover-art caching, this cache is the explicit
 // offline store. Keeping them apart means clearing one cannot nuke the other.
 var IMAGE_CACHE_NAME = 'images-offline-v1'
-var IMAGE_CONCURRENCY = 6
+var IMAGE_CONCURRENCY = 2
+var IMAGE_REQUEST_DELAY_MS = 60
+var MAX_IMAGE_RETRIES = 3
 
 /**
  * @typedef {Object} MetaEntry
@@ -964,26 +967,57 @@ export var useCacheStore = defineStore('albumCache', {
         this.imageCacheTotal = all.length
         this.imageCachedCount = 0
 
-        var queue = all.slice()
+        var queue = all.map(function(url) {
+          return { url: url, attempts: 0 }
+        })
+        var cooldownUntil = 0
         var self = this
 
         var worker = async function() {
           while (queue.length) {
-            var url = queue.shift()
+            var now = Date.now()
+
+            if (cooldownUntil > now) {
+              await sleep(cooldownUntil - now)
+            }
+
+            var item = queue.shift()
+
+            if (!item) {
+              continue
+            }
+
+            var requeued = false
 
             try {
-              if (!(await cache.match(url))) {
-                var res = await fetch(url)
+              if (!(await cache.match(item.url))) {
+                var res = await fetch(item.url)
 
-                if (res.ok) {
-                  await cache.put(url, res)
+                if (res.status === 429) {
+                  item.attempts += 1
+                  var retryAfter = res.headers ? res.headers.get('Retry-After') : null
+                  var delay = computeBackoffMs(item.attempts, retryAfter)
+                  cooldownUntil = Math.max(cooldownUntil, Date.now() + delay)
+
+                  if (item.attempts < MAX_IMAGE_RETRIES) {
+                    queue.push(item)
+                    requeued = true
+                  }
+                } else if (res.ok) {
+                  await cache.put(item.url, res)
                 }
               }
             } catch (error) {
               // network error for this image — skip silently
             }
 
-            self.imageCachedCount += 1
+            if (!requeued) {
+              self.imageCachedCount += 1
+            }
+
+            if (queue.length) {
+              await sleep(IMAGE_REQUEST_DELAY_MS)
+            }
           }
         }
 

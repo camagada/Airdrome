@@ -343,8 +343,6 @@ export async function setupAudio(playerStore, mainStore) {
   var deviceChangeToken = 0
 
   var onDeviceChange = throttle(async function() {
-    console.info('[devices] change')
-
     if (!knownOutputs) {
       return
     }
@@ -371,6 +369,10 @@ export async function setupAudio(playerStore, mainStore) {
 
     if (token !== deviceChangeToken) {
       knownOutputs = current
+
+    if (added || removed) {
+      console.info('[devices] change', { added: added, removed: removed })
+    }
       return
     }
 
@@ -390,6 +392,10 @@ export async function setupAudio(playerStore, mainStore) {
     })
 
     knownOutputs = current
+
+    if (added || removed) {
+      console.info('[devices] change', { added: added, removed: removed })
+    }
 
     // A user pause only freezes playback decisions, not the device baseline:
     // changes that happen while paused must not be replayed on resume.
