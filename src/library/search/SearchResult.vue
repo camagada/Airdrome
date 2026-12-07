@@ -56,25 +56,57 @@
     </div>
 
     <div v-if="result.tracks.length > 0" class="pb-2 pt-3">
-      <router-link :to="{params: {type: 'track'}, query: $route.query}" class="text-muted">
-        <div class="d-inline-flex align-items-center">
+      <div class="d-flex align-items-center justify-content-between">
+        <router-link v-if="!type" :to="{params: {type: 'track'}, query: $route.query}" class="d-inline-flex align-items-center text-muted">
+          <Icon icon="tracks" class="title-color me-2" />
+          <span class="section-title">
+            Tracks
+          </span>
+        </router-link>
+        <div v-else class="d-inline-flex align-items-center">
           <Icon icon="tracks" class="title-color me-2" />
           <span class="section-title">
             Tracks
           </span>
         </div>
-      </router-link>
+        <b-button
+          v-longpress-tooltip
+          variant="transparent"
+          class="me-2"
+          title="Add all tracks to playlist"
+          aria-label="Add all tracks to playlist"
+          @click="openAddToPlaylistModal"
+        >
+          <Icon icon="plus" />
+        </b-button>
+      </div>
       <TrackList :tracks="result.tracks" />
     </div>
     <EmptyIndicator v-if="!loading && !hasResult && !hasMore" label="No results" />
     <InfiniteLoader :loading="loading" :has-more="hasMore" @load-more="loadMore" />
+
+    <AddTracksToPlaylistModal
+      :visible="showAddToPlaylistModal"
+      :tracks="result.tracks"
+      :query="query"
+      @close="showAddToPlaylistModal = false"
+      @added="onTracksAddedToPlaylist"
+    />
+
+    <Teleport to="body">
+      <div v-if="toastMessage" class="search-playlist-toast" role="status" aria-live="polite">
+        <Icon icon="check" class="search-playlist-toast-icon" />
+        <span>{{ toastMessage }}</span>
+      </div>
+    </Teleport>
   </div>
 </template>
 <script>
-  import { defineComponent, inject, ref, computed, watch } from 'vue'
+  import { defineComponent, inject, ref, computed, watch, onBeforeUnmount } from 'vue'
   import AlbumList from '@/library/album/AlbumList.vue'
   import ArtistList from '@/library/artist/ArtistList.vue'
   import TrackList from '@/library/track/TrackList.vue'
+  import AddTracksToPlaylistModal from '@/library/search/AddTracksToPlaylistModal.vue'
   import { useRadioStore } from '@/player/radio'
   import { longPressTooltip } from '@/shared/tooltips'
 
@@ -83,6 +115,7 @@
       AlbumList: AlbumList,
       ArtistList: ArtistList,
       TrackList: TrackList,
+      AddTracksToPlaylistModal: AddTracksToPlaylistModal,
     },
 
     directives: {
@@ -110,6 +143,9 @@
       var loading = ref(false)
       var offset = ref(0)
       var hasMore = ref(true)
+      var showAddToPlaylistModal = ref(false)
+      var toastMessage = ref('')
+      var toastTimer = null
 
       var key = computed(function () {
         return '' + props.type + props.query
@@ -221,6 +257,46 @@
         }
       }
 
+      function openAddToPlaylistModal() {
+        if (!result.value.tracks.length) {
+          return
+        }
+
+        showAddToPlaylistModal.value = true
+      }
+
+      function onTracksAddedToPlaylist(payload) {
+        if (!payload) {
+          return
+        }
+
+        var unit = payload.count === 1 ? 'track' : 'tracks'
+
+        if (payload.created) {
+          toastMessage.value = 'Playlist "' + payload.playlistName + '" created with ' +
+            payload.count + ' ' + unit + '!'
+        } else {
+          toastMessage.value = payload.count + ' ' + unit + ' added to "' +
+            payload.playlistName + '"!'
+        }
+
+        if (toastTimer) {
+          clearTimeout(toastTimer)
+        }
+
+        toastTimer = setTimeout(function () {
+          toastMessage.value = ''
+          toastTimer = null
+        }, 3200)
+      }
+
+      onBeforeUnmount(function () {
+        if (toastTimer) {
+          clearTimeout(toastTimer)
+          toastTimer = null
+        }
+      })
+
       return {
         result: result,
         loading: loading,
@@ -228,10 +304,38 @@
         hasMore: hasMore,
         key: key,
         hasResult: hasResult,
+        showAddToPlaylistModal: showAddToPlaylistModal,
+        toastMessage: toastMessage,
         loadMore: loadMore,
         radioAlbums: radioAlbums,
         radioArtists: radioArtists,
+        openAddToPlaylistModal: openAddToPlaylistModal,
+        onTracksAddedToPlaylist: onTracksAddedToPlaylist,
       }
     },
   })
 </script>
+
+<style scoped>
+  .search-playlist-toast {
+    position: fixed;
+    bottom: 84px;
+    right: 22px;
+    background: #16221e;
+    border: 1px solid rgba(52, 211, 153, 0.45);
+    color: #d1fae5;
+    padding: 11px 16px;
+    border-radius: 10px;
+    font-size: 13px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    z-index: 10050;
+  }
+
+  .search-playlist-toast-icon {
+    color: #34d399;
+    flex-shrink: 0;
+  }
+</style>

@@ -48,6 +48,11 @@ import {
 import { mbFetchJson, clearMusicBrainzCache } from '../src/shared/musicbrainz.js'
 import { buildCoverFlowWindow } from '../src/player/coverFlow.js'
 import {
+  extractTrackIds,
+  filterPlaylistsByName,
+  suggestPlaylistName
+} from '../src/library/search/searchPlaylistHelpers.js'
+import {
   setCoverOverride,
   getCoverOverride,
   removeCoverOverride,
@@ -847,4 +852,28 @@ test('buildCoverFlowWindow returns centered up-to-5 window and handles empty/edg
   var start = buildCoverFlowWindow(tracks, 0, 2)
   assert.deepEqual(start.map(function(x) { return x.index }), [0, 1, 2])
   assert.equal(start[0].isActive, true)
+})
+
+test('searchPlaylistHelpers extractTrackIds, filterPlaylistsByName and suggestPlaylistName', function() {
+  assert.deepEqual(extractTrackIds(null), [])
+  assert.deepEqual(extractTrackIds([{ id: 't1' }, { id: '' }, {}, { id: 't2' }]), ['t1', 't2'])
+
+  var playlists = [
+    { id: 'p2', name: 'Viagem de Carro' },
+    { id: 'p1', name: 'Flashback 80s' },
+    { id: 'p3', name: 'Rock Nacional' }
+  ]
+
+  assert.deepEqual(
+    filterPlaylistsByName(playlists, '').map(function(p) { return p.id }),
+    ['p1', 'p3', 'p2']
+  )
+  assert.deepEqual(
+    filterPlaylistsByName(playlists, 'flash').map(function(p) { return p.id }),
+    ['p1']
+  )
+  assert.deepEqual(filterPlaylistsByName(null, 'flash'), [])
+
+  assert.equal(suggestPlaylistName('  flashback  '), 'Flashback')
+  assert.equal(suggestPlaylistName('   '), '')
 })
