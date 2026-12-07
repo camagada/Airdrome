@@ -1,87 +1,166 @@
 // Queue.vue
 <template>
-  <div class="main-content">
-    <ConfirmDialog ref="confirmDialog" />
-    <!-- Header -->
-    <div class="d-flex justify-content-between align-items-center my-3">
-      <div class="d-inline-flex align-items-center">
-        <Icon icon="playlist" class="title-color me-2" />
-        <span class="main-title">
-          Playing
-        </span>
-      </div>
-      <div>
-        <b-button v-longpress-tooltip variant="transparent" class="me-2" :disabled="!allTracks.length" title="Recycle" @click="play(0)">
-          <Icon icon="recycle" />
-        </b-button>
-        <b-button v-longpress-tooltip variant="transparent" class="me-2" :disabled="!allTracks.length" title="Shuffle" @click="shuffle">
-          <Icon icon="random" />
-        </b-button>
-        <!-- With a selection, the trash button removes the selected tracks instead of clearing the queue -->
-        <b-button
-          v-if="selectedIndexes.length"
-          v-longpress-tooltip
-          variant="transparent"
-          class="me-2"
-          :title="'Remove ' + selectedIndexes.length + ' selected'"
-          @click="removeSelected"
-        >
-          <Icon icon="trash" />
-        </b-button>
-        <b-button v-else v-longpress-tooltip variant="transparent" class="me-2" :disabled="!allTracks.length" title="Delete" @click="clear">
-          <Icon icon="trash" />
-        </b-button>
-      </div>
-    </div>
-
-    <TrackList
-      v-if="visibleTracks.length"
-      :tracks="visibleTracks"
-      active-by="index"
-      :show-image="true"
-      :index-offset="startIndex"
-      :play-strategy="playFromList"
-      :selectable="selectedIndexes.length > 0"
-      :selected="selectedIndexes"
-      :selection-total="Math.max(0, allTracks.length - startIndex)"
-      @toggle-select="toggleSelect"
-      @toggle-select-all="toggleSelectAll"
-    >
-      <template #actions="slotProps">
-        <TrackMenuItem
-          icon="check"
-          @click="toggleSelect(slotProps.index)"
-        >
-          <template v-if="selectedIndexes.indexOf(slotProps.index) !== -1">
-            Deselect
-          </template>
-          <template v-else>
-            Select
-          </template>
-        </TrackMenuItem>
-        <hr class="dropdown-divider">
-        <TrackMenuItem
-          icon="x"
-          variant="danger"
-          @click="remove(slotProps.index)"
-        >
-          Remove
-        </TrackMenuItem>
-      </template>
-    </TrackList>
-
-    <EmptyIndicator v-else />
-    <InfiniteLoader
-      :loading="loading"
-      :has-more="hasMore"
-      @load-more="loadMore"
+  <div class="main-content playing-page">
+    <div
+      v-if="carouselItems.length && currentQueueTrack"
+      class="playing-ambient"
+      :style="ambientStyle"
+      aria-hidden="true"
     />
+
+    <div class="playing-content">
+      <ConfirmDialog ref="confirmDialog" />
+      <!-- Header -->
+      <div class="d-flex justify-content-between align-items-center my-3">
+        <div class="d-inline-flex align-items-center">
+          <Icon icon="playlist" class="title-color me-2" />
+          <span class="main-title">
+            Playing
+          </span>
+        </div>
+        <div>
+          <b-button v-longpress-tooltip variant="transparent" class="me-2" :disabled="!allTracks.length" title="Recycle" @click="play(0)">
+            <Icon icon="recycle" />
+          </b-button>
+          <b-button v-longpress-tooltip variant="transparent" class="me-2" :disabled="!allTracks.length" title="Shuffle" @click="shuffle">
+            <Icon icon="random" />
+          </b-button>
+          <!-- With a selection, the trash button removes the selected tracks instead of clearing the queue -->
+          <b-button
+            v-if="selectedIndexes.length"
+            v-longpress-tooltip
+            variant="transparent"
+            class="me-2"
+            :title="'Remove ' + selectedIndexes.length + ' selected'"
+            @click="removeSelected"
+          >
+            <Icon icon="trash" />
+          </b-button>
+          <b-button v-else v-longpress-tooltip variant="transparent" class="me-2" :disabled="!allTracks.length" title="Delete" @click="clear">
+            <Icon icon="trash" />
+          </b-button>
+        </div>
+      </div>
+
+      <!-- Cover Flow Carousel -->
+      <section
+        v-if="carouselItems.length && currentQueueTrack"
+        class="carousel-section"
+        aria-label="Queue album covers"
+      >
+        <div class="carousel-stage">
+          <button
+            type="button"
+            class="carousel-nav"
+            aria-label="Previous track in queue"
+            title="Previous track"
+            :disabled="queueIndex <= 0"
+            @click="prevCover"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <polyline points="15 18 9 12 15 6" />
+            </svg>
+          </button>
+
+          <div class="carousel-track">
+            <button
+              v-for="entry in carouselItems"
+              :key="(entry.track.id || 'track') + '-' + entry.index"
+              type="button"
+              class="cover-card"
+              :class="{
+                'is-active': entry.isActive,
+                'is-near': entry.isNear
+              }"
+              :aria-label="(entry.track.title || 'Track') + ' (' + (entry.index + 1) + ' of ' + allTracks.length + ')'"
+              :aria-current="entry.isActive ? 'true' : undefined"
+              @click="play(entry.index)"
+            >
+              <img
+                :src="entry.track.image || fallbackImage"
+                :alt="entry.track.album || entry.track.title || 'Album cover'"
+                loading="lazy"
+                decoding="async"
+              >
+              <span v-if="entry.isActive" class="cover-badge">PLAYING</span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            class="carousel-nav"
+            aria-label="Next track in queue"
+            title="Next track"
+            :disabled="!canGoNext"
+            @click="nextCover"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <polyline points="9 18 15 12 9 6" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="carousel-caption">
+          <div class="carousel-caption-title">
+            {{ carouselCaptionTitle }}
+          </div>
+          <div class="carousel-caption-sub">
+            {{ carouselCaptionSub }}
+          </div>
+        </div>
+      </section>
+
+      <TrackList
+        v-if="visibleTracks.length"
+        :tracks="visibleTracks"
+        active-by="index"
+        :show-image="true"
+        :index-offset="startIndex"
+        :play-strategy="playFromList"
+        :selectable="selectedIndexes.length > 0"
+        :selected="selectedIndexes"
+        :selection-total="Math.max(0, allTracks.length - startIndex)"
+        @toggle-select="toggleSelect"
+        @toggle-select-all="toggleSelectAll"
+      >
+        <template #actions="slotProps">
+          <TrackMenuItem
+            icon="check"
+            @click="toggleSelect(slotProps.index)"
+          >
+            <template v-if="selectedIndexes.indexOf(slotProps.index) !== -1">
+              Deselect
+            </template>
+            <template v-else>
+              Select
+            </template>
+          </TrackMenuItem>
+          <hr class="dropdown-divider">
+          <TrackMenuItem
+            icon="x"
+            variant="danger"
+            @click="remove(slotProps.index)"
+          >
+            Remove
+          </TrackMenuItem>
+        </template>
+      </TrackList>
+
+      <EmptyIndicator v-else />
+      <InfiniteLoader
+        :loading="loading"
+        :has-more="hasMore"
+        @load-more="loadMore"
+      />
+    </div>
   </div>
 </template>
 
 <script>
   import { defineComponent, ref, computed, watch, onActivated } from 'vue'
   import { usePlayerStore } from '@/player/store'
+  import { buildCoverFlowWindow } from '@/player/coverFlow'
+  import fallbackImage from '@/shared/assets/fallback.svg'
   import TrackList from '@/library/track/TrackList.vue'
   import TrackMenuItem from '@/shared/components/TrackMenuItem.vue'
   import EmptyIndicator from '@/shared/components/EmptyIndicator.vue'
@@ -121,6 +200,82 @@
       var queueIndex = computed(function () {
         return playerStore.queueIndex
       })
+
+      var currentQueueTrack = computed(function () {
+        if (queueIndex.value >= 0 && queueIndex.value < allTracks.value.length) {
+          return allTracks.value[queueIndex.value]
+        }
+
+        return null
+      })
+
+      var carouselItems = computed(function () {
+        return buildCoverFlowWindow(allTracks.value, queueIndex.value, 2)
+      })
+
+      var canGoNext = computed(function () {
+        return playerStore.hasNext || playerStore.repeat
+      })
+
+      var ambientStyle = computed(function () {
+        var img = currentQueueTrack.value && currentQueueTrack.value.image
+
+        if (!img) {
+          return {}
+        }
+
+        return {
+          backgroundImage: "url('" + img + "')"
+        }
+      })
+
+      var carouselCaptionTitle = computed(function () {
+        var t = currentQueueTrack.value
+
+        if (!t) {
+          return ''
+        }
+
+        if (t.album) {
+          return t.title + ' — ' + t.album
+        }
+
+        return t.title || ''
+      })
+
+      var carouselCaptionSub = computed(function () {
+        var t = currentQueueTrack.value
+
+        if (!t) {
+          return ''
+        }
+
+        var artist = ''
+
+        if (t.artists && t.artists.length) {
+          artist = t.artists.map(function (a) {
+            return a.name
+          }).filter(Boolean).join(', ')
+        }
+
+        var pos = 'Track #' + (queueIndex.value + 1) + ' of ' + allTracks.value.length
+
+        if (artist) {
+          return artist + ' • ' + pos
+        }
+
+        return pos
+      })
+
+      function prevCover() {
+        if (queueIndex.value > 0) {
+          play(queueIndex.value - 1)
+        }
+      }
+
+      function nextCover() {
+        playerStore.next(true)
+      }
 
       // First queue index displayed: at most HISTORY_SIZE tracks before the
       // current one. Kept fixed so clicking a track never shifts the rows.
@@ -306,6 +461,15 @@
         hasMore: hasMore,
         allTracks: allTracks,
         queueIndex: queueIndex,
+        currentQueueTrack: currentQueueTrack,
+        carouselItems: carouselItems,
+        canGoNext: canGoNext,
+        ambientStyle: ambientStyle,
+        carouselCaptionTitle: carouselCaptionTitle,
+        carouselCaptionSub: carouselCaptionSub,
+        fallbackImage: fallbackImage,
+        prevCover: prevCover,
+        nextCover: nextCover,
         startIndex: startIndex,
         confirmDialog: confirmDialog,
         selectedIndexes: selectedIndexes,
@@ -324,3 +488,183 @@
     },
   })
 </script>
+
+<style scoped>
+  .playing-page {
+    position: relative;
+  }
+
+  .playing-ambient {
+    position: absolute;
+    top: 0;
+    left: -16px;
+    right: -16px;
+    height: 300px;
+    pointer-events: none;
+    background-size: cover;
+    background-position: center;
+    opacity: 0.22;
+    filter: blur(48px);
+    -webkit-mask-image: linear-gradient(to bottom, black 0%, transparent 100%);
+    mask-image: linear-gradient(to bottom, black 0%, transparent 100%);
+    z-index: 0;
+  }
+
+  .playing-content {
+    position: relative;
+    z-index: 1;
+  }
+
+  .carousel-section {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 0 18px;
+  }
+
+  .carousel-stage {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+    perspective: 900px;
+    min-height: 200px;
+    position: relative;
+  }
+
+  .carousel-nav {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    border: 1px solid var(--theme-border-strong, rgba(255, 255, 255, 0.16));
+    background: var(--theme-elevation-1, rgba(18, 18, 22, 0.85));
+    color: var(--theme-text, #f4f4f5);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    z-index: 5;
+    transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+  }
+
+  .carousel-nav:hover:not(:disabled) {
+    background: var(--theme-elevation-2, rgba(255, 255, 255, 0.14));
+    border-color: var(--bs-primary);
+  }
+
+  .carousel-nav:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+  }
+
+  .carousel-track {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    overflow: hidden;
+    padding: 10px 6px;
+  }
+
+  .cover-card {
+    width: 122px;
+    height: 122px;
+    padding: 0;
+    border-radius: 10px;
+    overflow: hidden;
+    border: 1px solid var(--theme-border, rgba(255, 255, 255, 0.08));
+    cursor: pointer;
+    position: relative;
+    flex-shrink: 0;
+    opacity: 0.48;
+    transform: scale(0.88);
+    transition: transform 0.3s ease, opacity 0.3s ease, box-shadow 0.3s ease, border-color 0.3s ease;
+    background: var(--theme-elevation-1, #141418);
+  }
+
+  .cover-card.is-near {
+    opacity: 0.78;
+    transform: scale(0.94);
+  }
+
+  .cover-card.is-active {
+    width: 176px;
+    height: 176px;
+    opacity: 1;
+    transform: scale(1);
+    border: 2px solid #4ade80;
+    box-shadow: 0 18px 44px rgba(0, 0, 0, 0.65), 0 0 28px rgba(74, 222, 128, 0.18);
+    z-index: 3;
+  }
+
+  .cover-card img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+
+  .cover-badge {
+    position: absolute;
+    bottom: 7px;
+    left: 7px;
+    background: rgba(0, 0, 0, 0.76);
+    color: #4ade80;
+    font-size: 10px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 999px;
+    border: 1px solid rgba(74, 222, 128, 0.4);
+    letter-spacing: 0.03em;
+  }
+
+  .carousel-caption {
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-width: 100%;
+    padding: 0 12px;
+  }
+
+  .carousel-caption-title {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--theme-text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .carousel-caption-sub {
+    font-size: 13px;
+    color: var(--theme-text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  @media (max-width: 768px) {
+    .carousel-stage {
+      min-height: 160px;
+      gap: 8px;
+    }
+
+    .carousel-track {
+      gap: 8px;
+    }
+
+    .cover-card {
+      width: 82px;
+      height: 82px;
+    }
+
+    .cover-card.is-active {
+      width: 132px;
+      height: 132px;
+    }
+  }
+</style>

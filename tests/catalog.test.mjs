@@ -46,6 +46,7 @@ import {
   ensureHttpsUrl
 } from '../src/shared/coverSearch.js'
 import { mbFetchJson, clearMusicBrainzCache } from '../src/shared/musicbrainz.js'
+import { buildCoverFlowWindow } from '../src/player/coverFlow.js'
 import {
   setCoverOverride,
   getCoverOverride,
@@ -819,4 +820,31 @@ test('mbFetchJson retries once on 503 and caches successful responses', async fu
   })
   assert.equal(attempts, 2)
   assert.equal(cached.artists[0].id, 'a1')
+})
+
+test('buildCoverFlowWindow returns centered up-to-5 window and handles empty/edge queues', function() {
+  assert.deepEqual(buildCoverFlowWindow([], 0), [])
+  assert.deepEqual(buildCoverFlowWindow([{ id: '1' }], -1), [])
+
+  var tracks = [
+    { id: 't0' },
+    { id: 't1' },
+    { id: 't2' },
+    { id: 't3' },
+    { id: 't4' },
+    { id: 't5' }
+  ]
+
+  // Centered at index 2 -> 0..4
+  var mid = buildCoverFlowWindow(tracks, 2, 2)
+  assert.equal(mid.length, 5)
+  assert.deepEqual(mid.map(function(x) { return x.index }), [0, 1, 2, 3, 4])
+  assert.equal(mid[2].isActive, true)
+  assert.equal(mid[1].isNear, true)
+  assert.equal(mid[0].isNear, false)
+
+  // At start (index 0) -> 0..2
+  var start = buildCoverFlowWindow(tracks, 0, 2)
+  assert.deepEqual(start.map(function(x) { return x.index }), [0, 1, 2])
+  assert.equal(start[0].isActive, true)
 })
