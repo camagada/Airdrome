@@ -144,6 +144,22 @@
             </div>
           </div>
 
+          <div class="settings-row" @click.stop>
+            <div class="settings-row-text">
+              <span class="settings-row-label">Artist images</span>
+              <span class="settings-row-value">
+                {{ artistImagesEnabled ? 'Online (Deezer)' : 'Disabled' }}
+              </span>
+            </div>
+            <div
+              class="cache-toggle ms-3"
+              :class="{ active: artistImagesEnabled }"
+              @click.stop="toggleArtistImages"
+            >
+              <div class="cache-toggle-knob" />
+            </div>
+          </div>
+
           <ul class="settings-menu">
             <TrackMenuItem @click="resyncCatalog">
               Sync catalog<Icon icon="refresh" />
@@ -569,6 +585,24 @@
         api.clearArtistsCache()
       }
 
+      var artistImagesEnabled = computed(function () {
+        return librarySync.artistImagesEnabled
+      })
+
+      async function toggleArtistImages() {
+        var next = !librarySync.artistImagesEnabled
+        await librarySync.setArtistImagesEnabled(next)
+        api.clearArtistsCache()
+
+        if (next && imageCacheEnabled.value) {
+          var urls = Object.values(librarySync.artistImages || {})
+
+          if (urls.length > 0 && !cacheStore.isCachingImages) {
+            void cacheStore.cacheImages(urls)
+          }
+        }
+      }
+
       return {
         colors: colors,
         setTheme: setTheme,
@@ -596,6 +630,8 @@
         catalogSummary: catalogSummary,
         catalogSyncProgress: catalogSyncProgress,
         resyncCatalog: resyncCatalog,
+        artistImagesEnabled: artistImagesEnabled,
+        toggleArtistImages: toggleArtistImages,
       }
     },
   })

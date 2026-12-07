@@ -12,7 +12,12 @@ import {
   aggregateArtistsByGenre,
   searchCatalogLocal,
   shouldRunAutoSync,
-  DEFAULT_AUTO_SYNC_INTERVAL_MS
+  DEFAULT_AUTO_SYNC_INTERVAL_MS,
+  normalizeArtistName,
+  matchDeezerArtistImage,
+  shouldSkipArtistImageLookup,
+  DEFAULT_NOT_FOUND_TTL_MS,
+  resolveArtistImage
 } from '../src/shared/catalogHelpers.js'
 import { computeVirtualRange } from '../src/shared/useVirtualWindow.js'
 import { parseEnvFile } from '../scripts/sync-catalog.mjs'
@@ -213,4 +218,54 @@ test('shouldRunAutoSync respects 24h cooldown and handles missing timestamps', f
   // Custom interval
   assert.equal(shouldRunAutoSync(now - 5000, now, 10000), false)
   assert.equal(shouldRunAutoSync(now - 10000, now, 10000), true)
+})
+
+test('matchDeezerArtistImage matches normalized names and prefers picture_big', function() {
+  assert.equal(normalizeArtistName('Björk & Ólafur'), 'bjork olafur')
+
+  var results = [
+    { name: 'Someone Else', picture_big: 'https://cdn/other.jpg' },
+    { name: 'Björk', picture_medium: 'https://cdn/med.jpg', picture_big: 'https://cdn/big.jpg' }
+  ]
+
+  assert.equal(matchDeezerArtistImage('bjork', results), 'https://cdn/big.jpg')
+  assert.equal(matchDeezerArtistImage('Unknown Band', results), null)
+})
+
+test('shouldSkipArtistImageLookup skips cached images and recent notFound entries', function() {
+  var now = 1_700_000_000_000
+  var cache = {
+    images: { ar1: 'https://cdn/ar1.jpg' },
+    notFound: {
+      ar2: now - 5 * 24 * 60 * 60 * 1000,
+      ar3: now - DEFAULT_NOT_FOUND_TTL_MS - 1000
+    }
+  }
+
+  assert.equal(shouldSkipArtistImageLookup('ar1', cache, now), true)
+  assert.equal(shouldSkipArtistImageLookup('ar2', cache, now), true)
+  assert.equal(shouldSkipArtistImageLookup('ar3', cache, now), false)
+  assert.equal(shouldSkipArtistImageLookup('ar4', cache, now), false)
+})
+
+test('resolveArtistImage respects enabled flag and preserves server cover', function() {
+  var imagesMap = { ar1: 'https://cdn/ar1.jpg', ar2: 'https://cdn/ar2.jpg' }
+
+  // Preserves existing server cover even when disabled
+  assert.equal(
+    resolveArtistImage({ id: 'ar1', image: 'https://subsonic/cover/1' }, imagesMap, false),
+    'https://subsonic/cover/1'
+  )
+
+  // Injects external image when enabled and server has no image
+  assert.equal(
+    resolveArtistImage({ id: 'ar2', image: undefined }, imagesMap, true),
+    'https://cdn/ar2.jpg'
+  )
+
+  // Stops injecting external image when disabled
+  assert.equal(
+    resolveArtistImage({ id: 'ar2', image: undefined }, imagesMap, false),
+    undefined
+  )
 })

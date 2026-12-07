@@ -459,3 +459,113 @@ export function shouldRunAutoSync(lastSyncAt, now, intervalMs) {
 
   return (now - ts) >= intervalMs
 }
+
+export var DEFAULT_NOT_FOUND_TTL_MS = 30 * 24 * 60 * 60 * 1000
+
+/**
+ * Normalize an artist name for case-insensitive and accent-insensitive matching.
+ *
+ * @param {string} name
+ * @returns {string}
+ */
+export function normalizeArtistName(name) {
+  return String(name || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+}
+
+/**
+ * Find the best matching artist image URL from a Deezer search response array.
+ *
+ * @param {string} artistName
+ * @param {Array<Object>} deezerResults
+ * @returns {string|null}
+ */
+export function matchDeezerArtistImage(artistName, deezerResults) {
+  var target = normalizeArtistName(artistName)
+
+  if (!target || !Array.isArray(deezerResults)) {
+    return null
+  }
+
+  for (var i = 0; i < deezerResults.length; i++) {
+    var item = deezerResults[i]
+
+    if (!item || !item.name) {
+      continue
+    }
+
+    if (normalizeArtistName(item.name) === target) {
+      var url = item.picture_big || item.picture_medium || ''
+
+      if (url) {
+        return url
+      }
+    }
+  }
+
+  return null
+}
+
+/**
+ * Determine whether an artist can be skipped during incremental Deezer lookup.
+ *
+ * @param {string} artistId
+ * @param {{ images?: Record<string, string>, notFound?: Record<string, number> }} cache
+ * @param {number} [now]
+ * @param {number} [notFoundTtlMs]
+ * @returns {boolean}
+ */
+export function shouldSkipArtistImageLookup(artistId, cache, now, notFoundTtlMs) {
+  if (now === undefined) {
+    now = Date.now()
+  }
+
+  if (notFoundTtlMs === undefined) {
+    notFoundTtlMs = DEFAULT_NOT_FOUND_TTL_MS
+  }
+
+  var id = String(artistId || '')
+
+  if (!id || !cache) {
+    return false
+  }
+
+  if (cache.images && cache.images[id]) {
+    return true
+  }
+
+  if (cache.notFound && cache.notFound[id]) {
+    return (now - Number(cache.notFound[id])) < notFoundTtlMs
+  }
+
+  return false
+}
+
+/**
+ * Return the effective image URL for an artist, preserving any server-provided
+ * image and falling back to the external artist-images map only when enabled.
+ *
+ * @param {Object} artist
+ * @param {Record<string, string>|null|undefined} artistImagesMap
+ * @param {boolean} enabled
+ * @returns {string|undefined}
+ */
+export function resolveArtistImage(artist, artistImagesMap, enabled) {
+  if (!artist) {
+    return undefined
+  }
+
+  if (artist.image) {
+    return artist.image
+  }
+
+  if (enabled && artistImagesMap && artist.id && artistImagesMap[artist.id]) {
+    return artistImagesMap[artist.id]
+  }
+
+  return artist.image
+}

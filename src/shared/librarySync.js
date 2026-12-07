@@ -42,6 +42,8 @@ export var useLibrarySyncStore = defineStore('librarySync', {
       genresCount: 0,
       lastSyncAt: null,
       snapshotVersion: null,
+      artistImagesEnabled: localStorage.getItem('artistImagesEnabled') === 'true',
+      artistImages: {},
       progressCurrent: 0,
       progressTotal: 0,
       errorMessage: null
@@ -63,7 +65,8 @@ export var useLibrarySyncStore = defineStore('librarySync', {
         var results = await Promise.all([
           getLibraryCounts(),
           getMeta('lastSyncAt'),
-          getMeta('snapshotVersion')
+          getMeta('snapshotVersion'),
+          getMeta('artistImages')
         ])
         var counts = results[0]
         this.artistsCount = counts.artists
@@ -72,6 +75,11 @@ export var useLibrarySyncStore = defineStore('librarySync', {
         this.genresCount = counts.genres
         this.lastSyncAt = results[1]
         this.snapshotVersion = results[2]
+
+        if (results[3] && typeof results[3] === 'object') {
+          this.artistImages = results[3]
+        }
+
         this.ready = counts.albums > 0 || counts.artists > 0
 
         if (this.ready && this.status === 'idle') {
@@ -154,6 +162,11 @@ export var useLibrarySyncStore = defineStore('librarySync', {
         await this.refreshCounts()
         this.status = 'ready'
         console.info('[librarySync] Imported prebuilt catalog snapshot:', remoteMeta.generatedAt)
+
+        if (this.artistImagesEnabled) {
+          await this.loadArtistImages()
+        }
+
         return true
       } catch (err) {
         console.info('[librarySync] Prebuilt snapshot unavailable or skipped')
@@ -335,6 +348,51 @@ export var useLibrarySyncStore = defineStore('librarySync', {
 
       if (force || shouldRunAutoSync(this.lastSyncAt, Date.now())) {
         await this.syncIncremental(api)
+      }
+
+      if (this.artistImagesEnabled && Object.keys(this.artistImages).length === 0) {
+        await this.loadArtistImages()
+      }
+    },
+
+    /**
+     * Fetch `/catalog/artist-images.json` and cache the map in memory and IndexedDB.
+     *
+     * @returns {Promise<Record<string, string>>}
+     */
+    loadArtistImages: async function() {
+      try {
+        var res = await window.fetch('/catalog/artist-images.json', { cache: 'no-cache' })
+
+        if (!res.ok) {
+          return this.artistImages
+        }
+
+        var data = await res.json()
+
+        if (data && data.images && typeof data.images === 'object') {
+          this.artistImages = data.images
+          await setMeta('artistImages', data.images)
+        }
+      } catch (err) {
+        console.info('[librarySync] artist-images.json unavailable or skipped')
+      }
+
+      return this.artistImages
+    },
+
+    /**
+     * Enable or disable external artist image enrichment and persist preference.
+     *
+     * @param {boolean} enabled
+     * @returns {Promise<void>}
+     */
+    setArtistImagesEnabled: async function(enabled) {
+      this.artistImagesEnabled = !!enabled
+      localStorage.setItem('artistImagesEnabled', this.artistImagesEnabled ? 'true' : 'false')
+
+      if (this.artistImagesEnabled) {
+        await this.loadArtistImages()
       }
     }
   }

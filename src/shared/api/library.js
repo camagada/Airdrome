@@ -22,8 +22,35 @@ import {
 import {
   sortAndSliceAlbumsLocal,
   aggregateArtistsByGenre,
-  searchCatalogLocal
+  searchCatalogLocal,
+  resolveArtistImage
 } from '@/shared/catalogHelpers'
+import { useLibrarySyncStore } from '@/shared/librarySync'
+
+function enrichArtist(artist) {
+  if (!artist) {
+    return artist
+  }
+
+  var syncStore = useLibrarySyncStore()
+  var img = resolveArtistImage(artist, syncStore.artistImages, syncStore.artistImagesEnabled)
+
+  if (img !== artist.image) {
+    return Object.assign({}, artist, { image: img })
+  }
+
+  return artist
+}
+
+function enrichArtistsList(artists) {
+  var syncStore = useLibrarySyncStore()
+
+  if (!syncStore.artistImagesEnabled || !artists || !artists.length) {
+    return artists
+  }
+
+  return artists.map(enrichArtist)
+}
 
 export var libraryMethods = {
   // -------------------------------------------------------------------------
@@ -173,7 +200,7 @@ export var libraryMethods = {
         var aggregated = aggregateArtistsByGenre(localGenreAlbums, localArtistMap, genre, size, offset)
         var self = this
 
-        return aggregated.map(function(entry) {
+        return enrichArtistsList(aggregated.map(function(entry) {
           var image = undefined
 
           if (entry.coverArt) {
@@ -192,7 +219,7 @@ export var libraryMethods = {
             favourite: entry.favourite,
             image: image
           }
-        })
+        }))
       }
     } catch (err) {
       // Fallback to Subsonic API
@@ -280,7 +307,7 @@ export var libraryMethods = {
       })
     }
 
-    return artists
+    return enrichArtistsList(artists)
   },
 
   /**
@@ -362,7 +389,7 @@ export var libraryMethods = {
    */
   getArtists: async function() {
     if (this.artistsCache && this.artistsCache.expiresAt > Date.now()) {
-      return this.artistsCache.data
+      return enrichArtistsList(this.artistsCache.data)
     }
 
     try {
@@ -376,7 +403,7 @@ export var libraryMethods = {
           expiresAt: Date.now() + this.artistsCacheTtlMs
         }
 
-        return normalizedLocal
+        return enrichArtistsList(normalizedLocal)
       }
     } catch (err) {
       // Fallback to Subsonic API
@@ -395,7 +422,7 @@ export var libraryMethods = {
       expiresAt: Date.now() + this.artistsCacheTtlMs
     }
 
-    return artists
+    return enrichArtistsList(artists)
   },
 
   /**
@@ -413,9 +440,9 @@ export var libraryMethods = {
           var localTracks = await getTracksByArtist(id)
           var topSongs = localTracks.slice(0, 5)
 
-          return this.normalizeArtist(
+          return enrichArtist(this.normalizeArtist(
             Object.assign({}, localArtist, { album: localAlbums, topSongs: topSongs })
-          )
+          ))
         }
       }
     } catch (err) {
@@ -435,9 +462,9 @@ export var libraryMethods = {
     var info2Response = await info2Promise
     var info2 = info2Response.artistInfo2
 
-    return this.normalizeArtist(
+    return enrichArtist(this.normalizeArtist(
       Object.assign({}, info2, artist, { album: artist.album, topSongs: topSongs })
-    )
+    ))
   },
 
   /**
@@ -740,7 +767,7 @@ export var libraryMethods = {
 
         return {
           albums: localMatch.albums.map(this.normalizeAlbum, this),
-          artists: localMatch.artists.map(this.normalizeArtist, this),
+          artists: enrichArtistsList(localMatch.artists.map(this.normalizeArtist, this)),
           tracks: localMatch.tracks.map(this.normalizeTrack, this)
         }
       }
@@ -787,7 +814,7 @@ export var libraryMethods = {
 
     return {
       albums: (data.searchResult3.album || []).map(this.normalizeAlbum, this),
-      artists: (data.searchResult3.artist || []).map(this.normalizeArtist, this),
+      artists: enrichArtistsList((data.searchResult3.artist || []).map(this.normalizeArtist, this)),
       tracks: (data.searchResult3.song || []).map(this.normalizeTrack, this)
     }
   },

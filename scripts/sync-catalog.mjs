@@ -12,13 +12,18 @@ import {
   buildCompactArtist,
   buildCompactAlbum,
   buildCompactTrack,
-  buildCompactGenre
+  buildCompactGenre,
+  matchDeezerArtistImage,
+  shouldSkipArtistImageLookup
 } from '../src/shared/catalogHelpers.js'
 
 var DEFAULT_OUTPUT_DIR = '/var/www/airdrome/catalog'
 var ALBUM_PAGE_SIZE = 500
 var DEFAULT_CONCURRENCY = 4
 var MAX_RETRIES = 3
+var DEEZER_DELAY_MS = 200
+var DEEZER_TIMEOUT_MS = 5000
+var DEEZER_SAVE_EVERY = 50
 
 /**
  * Parse a simple `.env` file content into key/value pairs.
@@ -190,6 +195,153 @@ async function writeFileAtomic(filePath, content) {
 }
 
 /**
+ * Fetch an artist image URL from Deezer public search API with 429/timeout handling.
+ *
+ * @param {string} artistName
+ * @returns {Promise<{ ok: boolean, url: string|null }>}
+ */
+async function fetchDeezerArtistImage(artistName) {
+  var query = encodeURIComponent(artistName)
+  var url = 'https://api.deezer.com/search/artist?q=' + query + '&limit=5'
+
+  for (var attempt = 1; attempt <= 2; attempt++) {
+    try {
+      var res = await fetch(url, {
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(DEEZER_TIMEOUT_MS)
+      })
+
+      if (res.status === 429) {
+        await sleep(2000 * attempt)
+        continue
+      }
+
+      if (!res.ok) {
+        return { ok: false, url: null }
+      }
+
+      var json = await res.json()
+      var matched = matchDeezerArtistImage(artistName, json && json.data)
+      return { ok: true, url: matched }
+    } catch (err) {
+      if (attempt === 2) {
+        return { ok: false, url: null }
+      }
+
+      await sleep(500)
+    }
+  }
+
+  return { ok: false, url: null }
+}
+
+/**
+ * Incrementally resolve missing artist images via Deezer and persist
+ * `artist-images.json` atomically without aborting the catalog sync on errors.
+ *
+ * @param {Array<Object>} artists
+ * @param {string} outputDir
+ * @returns {Promise<void>}
+ */
+export async function syncArtistImages(artists, outputDir) {
+  var targetPath = path.join(outputDir, 'artist-images.json')
+  var existing = { images: {}, notFound: {} }
+
+  try {
+    var raw = await fs.readFile(targetPath, 'utf8')
+    var parsed = JSON.parse(raw)
+
+    if (parsed && typeof parsed === 'object') {
+      existing.images = parsed.images && typeof parsed.images === 'object' ? parsed.images : {}
+      existing.notFound = parsed.notFound && typeof parsed.notFound === 'object' ? parsed.notFound : {}
+    }
+  } catch (err) {
+    if (!err || err.code !== 'ENOENT') {
+      console.warn('[sync-catalog] Could not read existing artist-images.json:', err.message)
+    }
+  }
+
+  var now = Date.now()
+  var pending = []
+
+  for (var i = 0; i < artists.length; i++) {
+    var artist = artists[i]
+
+    if (!artist || !artist.id || !artist.name) {
+      continue
+    }
+
+    if (!shouldSkipArtistImageLookup(artist.id, existing, now)) {
+      pending.push(artist)
+    }
+  }
+
+  console.info(
+    '[sync-catalog] Artist images: cached=' + Object.keys(existing.images).length +
+    ', pending=' + pending.length
+  )
+
+  if (!pending.length) {
+    return
+  }
+
+  var consecutiveErrors = 0
+  var resolvedCount = 0
+
+  var saveProgress = async function() {
+    var payload = {
+      generatedAt: new Date().toISOString(),
+      images: existing.images,
+      notFound: existing.notFound
+    }
+    await writeFileAtomic(targetPath, JSON.stringify(payload))
+  }
+
+  for (var j = 0; j < pending.length; j++) {
+    var current = pending[j]
+    var result = await fetchDeezerArtistImage(current.name)
+
+    if (!result.ok) {
+      consecutiveErrors += 1
+
+      if (consecutiveErrors >= 5) {
+        console.warn('[sync-catalog] Deezer unreachable after 5 consecutive errors, stopping artist image lookup')
+        break
+      }
+    } else {
+      consecutiveErrors = 0
+
+      if (result.url) {
+        existing.images[current.id] = result.url
+
+        if (existing.notFound[current.id]) {
+          delete existing.notFound[current.id]
+        }
+      } else {
+        existing.notFound[current.id] = Date.now()
+      }
+
+      resolvedCount += 1
+    }
+
+    if (resolvedCount > 0 && resolvedCount % DEEZER_SAVE_EVERY === 0) {
+      await saveProgress()
+      console.info('[sync-catalog] Artist images progress:', (j + 1) + '/' + pending.length)
+    }
+
+    if (j < pending.length - 1) {
+      await sleep(DEEZER_DELAY_MS)
+    }
+  }
+
+  await saveProgress()
+  console.info(
+    '[sync-catalog] Artist images saved. Total cached:',
+    Object.keys(existing.images).length
+  )
+}
+
+/**
  * Main catalog synchronization routine.
  *
  * @returns {Promise<void>}
@@ -200,10 +352,23 @@ export async function main() {
 
   await loadEnvSync(rootDir)
 
+  var outputDir = process.env.OUTPUT_DIR || DEFAULT_OUTPUT_DIR
+  var artistImagesOnly = process.argv.indexOf('--artist-images-only') !== -1
+  var syncImagesEnv = process.env.SYNC_ARTIST_IMAGES
+  var shouldSyncImages = syncImagesEnv === undefined ||
+    (syncImagesEnv !== '0' && syncImagesEnv.toLowerCase() !== 'false')
+
+  if (artistImagesOnly) {
+    var catalogPath = path.join(outputDir, 'catalog.json')
+    var rawCatalog = await fs.readFile(catalogPath, 'utf8')
+    var parsedCatalog = JSON.parse(rawCatalog)
+    await syncArtistImages(parsedCatalog.artists || [], outputDir)
+    return
+  }
+
   var serverUrl = process.env.SUBSONIC_URL
   var username = process.env.SUBSONIC_USER
   var password = process.env.SUBSONIC_PASSWORD
-  var outputDir = process.env.OUTPUT_DIR || DEFAULT_OUTPUT_DIR
   var concurrency = Number(process.env.SYNC_CONCURRENCY || DEFAULT_CONCURRENCY)
 
   if (!serverUrl || !username || !password) {
@@ -330,6 +495,10 @@ export async function main() {
   await writeFileAtomic(path.join(outputDir, 'meta.json'), JSON.stringify(meta, null, 2) + '\n')
 
   console.info('[sync-catalog] Done:', JSON.stringify(meta))
+
+  if (shouldSyncImages) {
+    await syncArtistImages(artists, outputDir)
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
