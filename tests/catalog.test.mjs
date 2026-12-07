@@ -60,6 +60,12 @@ import {
   createStallRetryController
 } from '../src/player/audioStability.js'
 import {
+  clampCrossfadeDuration,
+  loadCrossfadeSettings,
+  shouldTriggerCrossfade,
+  createDirectVolumeRamp
+} from '../src/player/crossfade.js'
+import {
   setCoverOverride,
   getCoverOverride,
   removeCoverOverride,
@@ -1092,4 +1098,101 @@ test('iOS skips microphone permission request and gesture listeners', async func
   await runEnsureMicAccess({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64)', platform: 'Linux x86_64', maxTouchPoints: 0 })
   assert.equal(listenersAdded, 1)
   assert.equal(getUserMediaCalls, 1)
+})
+
+test('crossfade settings clamp between 1 and 12 with default 6s', function() {
+  assert.equal(clampCrossfadeDuration(undefined), 6)
+  assert.equal(clampCrossfadeDuration(0), 6)
+  assert.equal(clampCrossfadeDuration(-3), 6)
+  assert.equal(clampCrossfadeDuration(0.4), 1)
+  assert.equal(clampCrossfadeDuration(7.6), 8)
+  assert.equal(clampCrossfadeDuration(25), 12)
+
+  var storeMap = new Map()
+  var fakeStorage = {
+    getItem: function(k) { return storeMap.has(k) ? storeMap.get(k) : null }
+  }
+  assert.deepEqual(loadCrossfadeSettings(fakeStorage), { enabled: false, duration: 6 })
+
+  storeMap.set('player.crossfadeEnabled', 'true')
+  storeMap.set('player.crossfadeDuration', '99')
+  assert.deepEqual(loadCrossfadeSettings(fakeStorage), { enabled: true, duration: 12 })
+})
+
+test('shouldTriggerCrossfade respects duration, transition, playing and track length', function() {
+  assert.equal(shouldTriggerCrossfade({
+    enabled: false,
+    durationSec: 6,
+    trackDuration: 180,
+    currentTime: 175,
+    hasNext: true,
+    inTransition: false,
+    isPlaying: true
+  }), false)
+
+  assert.equal(shouldTriggerCrossfade({
+    enabled: true,
+    durationSec: 6,
+    trackDuration: 7,
+    currentTime: 2,
+    hasNext: true,
+    inTransition: false,
+    isPlaying: true
+  }), false)
+
+  assert.equal(shouldTriggerCrossfade({
+    enabled: true,
+    durationSec: 6,
+    trackDuration: 180,
+    currentTime: 170,
+    hasNext: true,
+    inTransition: false,
+    isPlaying: true
+  }), false)
+
+  assert.equal(shouldTriggerCrossfade({
+    enabled: true,
+    durationSec: 6,
+    trackDuration: 180,
+    currentTime: 174.5,
+    hasNext: true,
+    inTransition: false,
+    isPlaying: true
+  }), true)
+
+  assert.equal(shouldTriggerCrossfade({
+    enabled: true,
+    durationSec: 6,
+    trackDuration: 180,
+    currentTime: 175,
+    hasNext: true,
+    inTransition: true,
+    isPlaying: true
+  }), false)
+})
+
+test('createDirectVolumeRamp interpolates volume and cancels cleanly', function() {
+  var volumes = []
+  var cleared = []
+  var tickFn = null
+  var completed = false
+
+  var ramp = createDirectVolumeRamp({
+    from: 0,
+    to: 0.8,
+    durationSec: 0.2,
+    setVolume: function(v) { volumes.push(Number(v.toFixed(2))) },
+    setTimer: function(fn) { tickFn = fn; return 77 },
+    clearTimer: function(id) { cleared.push(id) },
+    onComplete: function() { completed = true }
+  })
+
+  assert.equal(volumes[0], 0)
+  tickFn()
+  assert.ok(volumes[1] > 0 && volumes[1] < 0.8)
+
+  ramp.cancel()
+  assert.deepEqual(cleared, [77])
+  tickFn()
+  assert.equal(completed, false)
 })

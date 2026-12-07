@@ -13,6 +13,7 @@ import {
   createAudioContextRecovery,
   createStallRetryController
 } from './audioStability'
+import { createDirectVolumeRamp } from './crossfade'
 
 // ---------------------------------------------------------------------------
 // ReplayGain
@@ -91,6 +92,7 @@ export function AudioController() {
   this.volume = 1
   this._intentionallyPaused = false
   this._stallController = null
+  this._crossfadeState = null
   this._context = null
   this.pipeline = null
 
@@ -297,6 +299,109 @@ AudioController.prototype._cancelStallRetry = function() {
 }
 
 /**
+ * Detach all audio element event handlers and cancel stall retries on a pipeline.
+ *
+ * @param {AudioPipeline} pipeline
+ * @returns {void}
+ */
+AudioController.prototype._detachPipelineHandlers = function(pipeline) {
+  if (!pipeline) {
+    return
+  }
+
+  if (pipeline.stallController) {
+    pipeline.stallController.cancel()
+    if (this._stallController === pipeline.stallController) {
+      this._stallController = null
+    }
+  }
+
+  pipeline.audio.onended = null
+  pipeline.audio.onerror = null
+  pipeline.audio.onstalled = null
+  pipeline.audio.onpause = null
+  pipeline.audio.onplay = null
+  pipeline.audio.ontimeupdate = null
+  pipeline.audio.ondurationchange = null
+  pipeline.audio.onplaying = null
+  pipeline.audio.onwaiting = null
+}
+
+/**
+ * Cancel any in-progress crossfade and immediately dispose the outgoing pipeline.
+ *
+ * @returns {void}
+ */
+AudioController.prototype._cancelCrossfade = function() {
+  if (this.pipeline && this.pipeline._fadeCancel) {
+    this.pipeline._fadeCancel.cancel()
+    this.pipeline._fadeCancel = null
+  }
+
+  if (!this._crossfadeState) {
+    return
+  }
+
+  var state = this._crossfadeState
+  this._crossfadeState = null
+
+  if (state.timerId !== null) {
+    clearTimeout(state.timerId)
+  }
+
+  if (state.outgoingPipeline) {
+    if (state.outgoingPipeline._fadeCancel) {
+      state.outgoingPipeline._fadeCancel.cancel()
+      state.outgoingPipeline._fadeCancel = null
+    }
+    this._detachPipelineHandlers(state.outgoingPipeline)
+    state.outgoingPipeline.dispose()
+  }
+}
+
+/**
+ * Start a fade ramp on a pipeline (Web Audio gain or direct HTMLAudioElement volume).
+ *
+ * @param {AudioPipeline} pipeline
+ * @param {number} fromRatio - Normalized 0..1
+ * @param {number} toRatio - Normalized 0..1
+ * @param {number} durationSec
+ * @returns {void}
+ */
+AudioController.prototype._startPipelineFade = function(pipeline, fromRatio, toRatio, durationSec) {
+  if (!pipeline) {
+    return
+  }
+
+  if (pipeline._fadeCancel) {
+    pipeline._fadeCancel.cancel()
+    pipeline._fadeCancel = null
+  }
+
+  var length = Math.max(0, durationSec || 0)
+
+  if (pipeline.isDirect) {
+    var targetVol = this.volume
+    pipeline._fadeCancel = createDirectVolumeRamp({
+      from: fromRatio * targetVol,
+      to: toRatio * targetVol,
+      durationSec: length,
+      setVolume: function(value) {
+        pipeline.audio.volume = value
+      }
+    })
+    return
+  }
+
+  var gain = pipeline.fadeNode.gain
+  var now = this.getAudioContext().currentTime
+
+  gain.cancelScheduledValues(0)
+  gain.setValueAtTime(fromRatio, now)
+  gain.linearRampToValueAtTime(toRatio, now + length)
+}
+
+/**
  * Set master volume (0-1).
  *
  * @param {number} value
@@ -379,6 +484,7 @@ AudioController.prototype.setStereoWidthEnabled = function(value) {
 AudioController.prototype.stop = async function() {
   this._intentionallyPaused = true
   this._cancelStallRetry()
+  this._cancelCrossfade()
   await this.pause()
 
   this.changeToken += 1
@@ -403,6 +509,7 @@ AudioController.prototype.stop = async function() {
 AudioController.prototype.pause = async function() {
   this._intentionallyPaused = true
   this._cancelStallRetry()
+  this._cancelCrossfade()
 
   var audio = this.getActivePipeline().audio
 
@@ -416,12 +523,21 @@ AudioController.prototype.pause = async function() {
  *
  * @returns {Promise<void>}
  */
-AudioController.prototype.play = async function() {
+AudioController.prototype.play = async function(options) {
+  var settings = options || {}
   this._intentionallyPaused = false
 
   var pipeline = this.getActivePipeline()
 
   if (pipeline.isDirect) {
+    if (settings.fadeInDuration > 0) {
+      pipeline.audio.volume = 0
+      await pipeline.audio.play()
+      this._startPipelineFade(pipeline, 0, 1, settings.fadeInDuration)
+      console.info('audio.play() direct crossfade', settings.fadeInDuration)
+      return
+    }
+
     pipeline.audio.volume = this.volume
     await pipeline.audio.play()
     console.info('audio.play() direct')
@@ -436,6 +552,14 @@ AudioController.prototype.play = async function() {
     } catch (error) {
       // The context may refuse to resume until the next user gesture.
     }
+  }
+
+  if (settings.fadeInDuration > 0) {
+    this._startPipelineFade(pipeline, 0, 0, 0)
+    await pipeline.audio.play()
+    this._startPipelineFade(pipeline, 0, 1, settings.fadeInDuration)
+    console.info('audio.play() crossfade', settings.fadeInDuration, context.state)
+    return
   }
 
   await pipeline.audio.play()
@@ -464,6 +588,7 @@ AudioController.prototype.resume = async function() {
  * @returns {Promise<void>}
  */
 AudioController.prototype.seek = async function(value) {
+  this._cancelCrossfade()
   var token = this.changeToken
   var pipeline = this.getActivePipeline()
 
@@ -509,6 +634,7 @@ AudioController.prototype.loadTrack = async function(options) {
 
   this.changeToken = token
   this._cancelStallRetry()
+  this._cancelCrossfade()
   this._intentionallyPaused = options.paused === true
 
   if (options.replayGain != null) {
@@ -552,11 +678,24 @@ AudioController.prototype.loadTrack = async function(options) {
     return
   }
 
-  if (options.fade) {
-    await this.fadeOut(this.fadeTime)
+  var crossfadeDuration = (options.crossfade > 0 && !options.paused && this.pipeline)
+    ? options.crossfade
+    : 0
+  var outgoingPipeline = null
+
+  if (crossfadeDuration > 0) {
+    outgoingPipeline = this.pipeline
+    this._detachPipelineHandlers(outgoingPipeline)
+    this.pipeline = nextPipeline
+    this._startPipelineFade(nextPipeline, 0, 0, 0)
+  } else {
+    if (options.fade) {
+      await this.fadeOut(this.fadeTime)
+    }
+
+    this.replacePipeline(nextPipeline)
   }
 
-  this.replacePipeline(nextPipeline)
   this.setReplayGainMode(this.replayGainMode)
 
   var audio = this.getActivePipeline().audio
@@ -624,7 +763,33 @@ AudioController.prototype.loadTrack = async function(options) {
     // Ignore load errors; onerror handles real failures.
   }
 
-  if (!options.paused) {
+  if (crossfadeDuration > 0 && outgoingPipeline) {
+    this._startPipelineFade(outgoingPipeline, 1, 0, crossfadeDuration)
+    var fadeTimer = setTimeout(function() {
+      if (self._crossfadeState && self._crossfadeState.outgoingPipeline === outgoingPipeline) {
+        self._crossfadeState = null
+      }
+      if (outgoingPipeline._fadeCancel) {
+        outgoingPipeline._fadeCancel.cancel()
+        outgoingPipeline._fadeCancel = null
+      }
+      outgoingPipeline.dispose()
+    }, crossfadeDuration * 1000)
+
+    this._crossfadeState = {
+      outgoingPipeline: outgoingPipeline,
+      timerId: fadeTimer
+    }
+
+    try {
+      await this.play({ fadeInDuration: crossfadeDuration })
+    } catch (error) {
+      this._cancelCrossfade()
+      if (error.name !== 'AbortError') {
+        throw error
+      }
+    }
+  } else if (!options.paused) {
     try {
       await this.play()
     } catch (error) {
@@ -709,22 +874,14 @@ AudioController.prototype.replacePipeline = function(next) {
  * @returns {void}
  */
 AudioController.prototype.disposePipeline = function(pipeline) {
-  if (pipeline.stallController) {
-    pipeline.stallController.cancel()
-    if (this._stallController === pipeline.stallController) {
-      this._stallController = null
-    }
+  this._cancelCrossfade()
+
+  if (pipeline._fadeCancel) {
+    pipeline._fadeCancel.cancel()
+    pipeline._fadeCancel = null
   }
 
-  pipeline.audio.onended = null
-  pipeline.audio.onerror = null
-  pipeline.audio.onstalled = null
-  pipeline.audio.onpause = null
-  pipeline.audio.onplay = null
-  pipeline.audio.ontimeupdate = null
-  pipeline.audio.ondurationchange = null
-  pipeline.audio.onplaying = null
-  pipeline.audio.onwaiting = null
+  this._detachPipelineHandlers(pipeline)
 
   setTimeout(function() {
     pipeline.dispose()

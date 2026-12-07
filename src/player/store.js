@@ -17,6 +17,10 @@ import {
   storedReplayGainMode,
   ReplayGainMode
 } from '@/player/audio'
+import {
+  loadCrossfadeSettings,
+  clampCrossfadeDuration
+} from './crossfade'
 import { saveSession } from './session'
 
 // ---------------------------------------------------------------------------
@@ -42,6 +46,7 @@ var extending = null
 
 // MediaSession requires a non-zero playback rate; 1 = normal speed.
 var mediaSessionProgressRate = 1
+var initialCrossfade = loadCrossfadeSettings()
 
 /**
  * @typedef {import('@/shared/api').Track} Track
@@ -99,6 +104,12 @@ export var usePlayerStore = defineStore('player', {
 
       /** Whether the stereo width stage is active. */
       stereoWidthEnabled: localStorage.getItem('player.stereoWidth') === 'true',
+
+      /** Whether crossfade between tracks is enabled. */
+      crossfadeEnabled: initialCrossfade.enabled,
+
+      /** Crossfade duration in seconds (1-12). */
+      crossfadeDuration: initialCrossfade.duration,
 
       /** Whether the queue loops back to the beginning. */
       repeat: (localStorage.getItem('player.repeatMode') || (localStorage.getItem('player.repeat') === 'true' ? 'all' : 'off')) !== 'off',
@@ -280,6 +291,10 @@ export var usePlayerStore = defineStore('player', {
         loadOptions.paused = settings.paused
       }
 
+      if (settings.crossfade !== undefined) {
+        loadOptions.crossfade = settings.crossfade
+      }
+
       await audio.loadTrack(loadOptions)
     },
 
@@ -406,7 +421,7 @@ export var usePlayerStore = defineStore('player', {
      * @param {boolean} [fade]
      * @returns {Promise<void>}
      */
-    next: async function(fade) {
+    next: async function(fade, crossfadeDuration) {
       var useFade = fade !== false
 
       if (this.hasNext || this.repeat) {
@@ -414,7 +429,10 @@ export var usePlayerStore = defineStore('player', {
         this.setQueueIndex(this.queueIndex + 1)
 
         try {
-          await this.loadTrack({ fade: useFade })
+          await this.loadTrack({
+            fade: useFade,
+            crossfade: crossfadeDuration
+          })
           this.inTransition = false
           await sleep(200)
           this.setMediaSessionPosition()
@@ -748,6 +766,23 @@ export var usePlayerStore = defineStore('player', {
       this.stereoWidthEnabled = !this.stereoWidthEnabled
       audio.setStereoWidthEnabled(this.stereoWidthEnabled)
       localStorage.setItem('player.stereoWidth', String(this.stereoWidthEnabled))
+    },
+
+    /** Toggle crossfade and persist the choice. */
+    toggleCrossfade: function() {
+      this.crossfadeEnabled = !this.crossfadeEnabled
+      localStorage.setItem('player.crossfadeEnabled', String(this.crossfadeEnabled))
+    },
+
+    /**
+     * Set crossfade duration in seconds (1-12) and persist it.
+     *
+     * @param {number} seconds
+     * @returns {void}
+     */
+    setCrossfadeDuration: function(seconds) {
+      this.crossfadeDuration = clampCrossfadeDuration(seconds)
+      localStorage.setItem('player.crossfadeDuration', String(this.crossfadeDuration))
     },
 
     /** Cycle repeat mode: off -> all -> one -> off. */

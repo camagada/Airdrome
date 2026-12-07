@@ -91,6 +91,45 @@
                 <div class="cache-toggle-knob" />
               </div>
             </div>
+
+            <div class="settings-field">
+              <div class="crossfade-top">
+                <div class="crossfade-title-group">
+                  <span class="settings-field-label">Crossfade</span>
+                  <span class="duration-badge">
+                    {{ crossfadeEnabled ? crossfadeDuration + 's' : 'Off' }}
+                  </span>
+                </div>
+                <div
+                  class="cache-toggle"
+                  :class="{ active: crossfadeEnabled }"
+                  role="switch"
+                  :aria-checked="crossfadeEnabled"
+                  aria-label="Toggle Crossfade"
+                  @click.stop="toggleCrossfade"
+                >
+                  <div class="cache-toggle-knob" />
+                </div>
+              </div>
+
+              <div class="crossfade-box" :class="{ disabled: !crossfadeEnabled }">
+                <div class="range-row">
+                  <span class="range-bound">1s</span>
+                  <input
+                    type="range"
+                    min="1"
+                    max="12"
+                    step="1"
+                    :value="crossfadeDuration"
+                    :disabled="!crossfadeEnabled"
+                    class="crossfade-slider"
+                    aria-label="Crossfade duration"
+                    @input="onCrossfadeInput"
+                  >
+                  <span class="range-bound">12s</span>
+                </div>
+              </div>
+            </div>
           </div>
 
         </section>
@@ -283,6 +322,14 @@
         return playerStore.stereoWidthEnabled
       })
 
+      var crossfadeEnabled = computed(function () {
+        return playerStore.crossfadeEnabled
+      })
+
+      var crossfadeDuration = computed(function () {
+        return playerStore.crossfadeDuration
+      })
+
       /**
        * Select a ReplayGain mode.
        *
@@ -296,6 +343,16 @@
       /** Toggle the stereo width stage. */
       function toggleStereoWidth() {
         playerStore.toggleStereoWidth()
+      }
+
+      /** Toggle crossfade between tracks. */
+      function toggleCrossfade() {
+        playerStore.toggleCrossfade()
+      }
+
+      /** Update crossfade duration from the range slider. */
+      function onCrossfadeInput(event) {
+        playerStore.setCrossfadeDuration(event.target.value)
       }
 
       /** Audio cache size in megabytes. */
@@ -614,6 +671,10 @@
         setReplayGainMode: setReplayGainMode,
         stereoWidthEnabled: stereoWidthEnabled,
         toggleStereoWidth: toggleStereoWidth,
+        crossfadeEnabled: crossfadeEnabled,
+        crossfadeDuration: crossfadeDuration,
+        toggleCrossfade: toggleCrossfade,
+        onCrossfadeInput: onCrossfadeInput,
         cacheSize: cacheSize,
         showAboutModal: showAboutModal,
         rescan: rescan,
@@ -923,5 +984,93 @@
 
   .cache-toggle.active .cache-toggle-knob {
     transform: translateX(16px);
+  }
+
+  .crossfade-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .crossfade-title-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .crossfade-title-group .settings-field-label {
+    margin-bottom: 0;
+  }
+
+  .duration-badge {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(var(--bs-primary-rgb), 0.16);
+    color: var(--bs-primary);
+    border: 1px solid rgba(var(--bs-primary-rgb), 0.35);
+  }
+
+  .crossfade-box {
+    margin-top: 8px;
+    background: var(--theme-elevation-2);
+    border: 1px solid var(--theme-border);
+    border-radius: var(--theme-radius-md);
+    padding: 12px 14px;
+    transition: opacity 0.18s ease;
+  }
+
+  .crossfade-box.disabled {
+    opacity: 0.45;
+    pointer-events: none;
+  }
+
+  .range-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .range-bound {
+    font-size: 11px;
+    color: var(--theme-text-muted);
+    width: 24px;
+    text-align: center;
+    flex-shrink: 0;
+  }
+
+  .crossfade-slider {
+    flex: 1;
+    -webkit-appearance: none;
+    appearance: none;
+    height: 5px;
+    border-radius: 999px;
+    background: var(--theme-elevation-4);
+    outline: none;
+    cursor: pointer;
+  }
+
+  .crossfade-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--bs-primary);
+    border: 2px solid #fff;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+    cursor: pointer;
+  }
+
+  .crossfade-slider::-moz-range-thumb {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--bs-primary);
+    border: 2px solid #fff;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+    cursor: pointer;
   }
 </style>

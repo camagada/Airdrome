@@ -8,6 +8,7 @@ import { throttle } from 'lodash-es'
 import { sleep } from '@/shared/utils'
 import { audio, storedReplayGainMode } from './audio'
 import { isIosWebKit } from './audioStability'
+import { shouldTriggerCrossfade } from './crossfade'
 import { claimSession, onPlaybackStopped, onUnload } from './session'
 
 var mediaSession = navigator.mediaSession
@@ -640,6 +641,19 @@ export async function setupAudio(playerStore, mainStore) {
 
     var duration = playerStore.duration
     var remaining = duration - time
+
+    if (shouldTriggerCrossfade({
+      enabled: playerStore.crossfadeEnabled,
+      durationSec: playerStore.crossfadeDuration,
+      trackDuration: duration,
+      currentTime: time,
+      hasNext: playerStore.hasNext || playerStore.repeat,
+      inTransition: playerStore.inTransition,
+      isPlaying: playerStore.isPlaying
+    })) {
+      playerStore.next(false, playerStore.crossfadeDuration)
+      return
+    }
 
     if (remaining < 0.15 && playerStore.hasNext) {
       playerStore.next(false)
