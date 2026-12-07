@@ -98,3 +98,23 @@ export function shouldRevalidateCachedImage(dateHeader, lastCheckedMs, nowMs, tt
 
   return lastCheckedMs == null ? true : (now - Number(lastCheckedMs)) >= ttl
 }
+
+/**
+ * Append or replace a `_cb` cache-busting query parameter on a URL.
+ *
+ * @param {string|null|undefined} url
+ * @param {number} [timestamp]
+ * @returns {string|null|undefined}
+ */
+export function withCacheBuster(url, timestamp) {
+  if (!url) {
+    return url
+  }
+
+  var ts = timestamp != null ? timestamp : Date.now()
+  var clean = String(url).replace(/([?&])_cb=\d+(&?)/, function(_, sep, trailing) {
+    return trailing ? sep : ''
+  })
+
+  return clean + (clean.indexOf('?') === -1 ? '?' : '&') + '_cb=' + ts
+}

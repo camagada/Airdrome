@@ -20,6 +20,7 @@ var MAX_CACHE_SIZE_BYTES = 3 * 1024 * 1024 * 1024 // 3 GB
 // the SW owns opportunistic cover-art caching, this cache is the explicit
 // offline store. Keeping them apart means clearing one cannot nuke the other.
 var IMAGE_CACHE_NAME = 'images-offline-v1'
+var SW_IMAGE_CACHE_NAME = 'images-cache-v1'
 var IMAGE_CONCURRENCY = 2
 var IMAGE_REQUEST_DELAY_MS = 60
 var MAX_IMAGE_RETRIES = 3
@@ -1058,6 +1059,58 @@ export var useCacheStore = defineStore('albumCache', {
       await caches.delete(IMAGE_CACHE_NAME)
       this.imageCachedCount = 0
       this.imageCacheTotal = null
+    },
+
+    /**
+     * Remove cached cover-art responses matching any of the given Subsonic
+     * cover IDs from both the Service Worker runtime cache and the offline
+     * image cache.
+     *
+     * @param {string|string[]} coverIds
+     * @returns {Promise<void>}
+     */
+    invalidateCoverArtCache: async function(coverIds) {
+      if (typeof caches === 'undefined') {
+        return
+      }
+
+      var list = Array.isArray(coverIds) ? coverIds : [coverIds]
+      var targetIds = new Set()
+
+      for (var i = 0; i < list.length; i++) {
+        if (list[i]) {
+          targetIds.add(String(list[i]))
+        }
+      }
+
+      if (!targetIds.size) {
+        return
+      }
+
+      var cacheNames = [SW_IMAGE_CACHE_NAME, IMAGE_CACHE_NAME]
+
+      for (var c = 0; c < cacheNames.length; c++) {
+        try {
+          var cache = await caches.open(cacheNames[c])
+          var keys = await cache.keys()
+
+          for (var k = 0; k < keys.length; k++) {
+            var req = keys[k]
+
+            if (req.url.indexOf('/rest/getCoverArt') === -1) {
+              continue
+            }
+
+            var idParam = new URL(req.url).searchParams.get('id')
+
+            if (idParam && targetIds.has(idParam)) {
+              await cache.delete(req)
+            }
+          }
+        } catch (err) {
+          console.warn('[cache] invalidateCoverArtCache failed for', cacheNames[c], err)
+        }
+      }
     }
   }
 })

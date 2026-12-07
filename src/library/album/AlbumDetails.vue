@@ -68,6 +68,9 @@
             <TrackMenuItem v-if="cached" icon="trash" class="on-top" @click="clearAlbumCache">
               Cache
             </TrackMenuItem>
+            <TrackMenuItem icon="refresh" class="on-top" @click="refreshCover">
+              Refresh cover
+            </TrackMenuItem>
           </OverflowMenu>
         </div>
       </Header>
@@ -118,6 +121,7 @@
   import { useRadioStore } from '@/player/radio'
   import { longPressTooltip } from '@/shared/tooltips'
   import { getAlbumListenBrainzUrl } from '@/shared/musicbrainz'
+  import { refreshAlbumCover } from '@/shared/refreshCover'
 
   /** Shallow-copy the own enumerable keys of an object (ES5 object spread). */
   function copyObject(source) {
@@ -419,6 +423,27 @@
         await radioStore.radioAlbum(album.value.tracks, album.value.artists)
       }
 
+      async function refreshCover() {
+        loader.showLoading()
+
+        try {
+          var updated = await refreshAlbumCover({
+            albumId: props.id,
+            api: api,
+            cacheStore: cacheStore,
+            playerStore: playerStore
+          })
+
+          if (updated) {
+            album.value = updated
+          }
+        } catch (error) {
+          console.error('[AlbumDetails] Failed to refresh cover:', error)
+        } finally {
+          loader.hideLoading()
+        }
+      }
+
       fetchAlbum()
 
       return {
@@ -445,6 +470,7 @@
         toggleFavourite: toggleFavourite,
         cacheAlbum: cacheAlbum,
         clearAlbumCache: clearAlbumCache,
+        refreshCover: refreshCover,
         listenBrainzUrl: listenBrainzUrl,
       }
     },

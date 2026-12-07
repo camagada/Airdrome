@@ -17,13 +17,16 @@ import {
   getAlbumsByArtist,
   getAlbumsByGenre,
   getTracksByAlbum,
-  getTracksByArtist
+  getTracksByArtist,
+  putAlbumsAndTracks
 } from '@/shared/libraryDb'
 import {
   sortAndSliceAlbumsLocal,
   aggregateArtistsByGenre,
   searchCatalogLocal,
-  resolveArtistImage
+  resolveArtistImage,
+  buildCompactAlbum,
+  buildCompactTrack
 } from '@/shared/catalogHelpers'
 import { useLibrarySyncStore } from '@/shared/librarySync'
 
@@ -553,6 +556,49 @@ export var libraryMethods = {
     var info2 = results[1]
 
     return this.normalizeAlbum(Object.assign({}, info.album, info2.albumInfo))
+  },
+
+  /**
+   * Fetch fresh album details directly from Subsonic (bypassing `library-cache-v1`)
+   * and update the local catalog cache when available.
+   *
+   * @param {string} id
+   * @returns {Promise<Album & { coverArt?: string }>}
+   */
+  refreshAlbumDetails: async function(id) {
+    var params = { id: id }
+    var results = await Promise.all([
+      this.fetch('rest/getAlbum', params),
+      this.fetch('rest/getAlbumInfo2', params)
+    ])
+
+    var info = results[0]
+    var info2 = results[1]
+    var rawAlbum = info && info.album ? info.album : null
+
+    if (rawAlbum) {
+      try {
+        var compactAlbum = buildCompactAlbum(rawAlbum, true)
+        var songs = rawAlbum.song || []
+        var compactTracks = []
+
+        for (var i = 0; i < songs.length; i++) {
+          compactTracks.push(buildCompactTrack(songs[i]))
+        }
+
+        await putAlbumsAndTracks([compactAlbum], compactTracks)
+      } catch (err) {
+        // Ignore IndexedDB write errors when local catalog is unavailable
+      }
+    }
+
+    var normalized = this.normalizeAlbum(Object.assign({}, rawAlbum, info2 && info2.albumInfo))
+
+    if (rawAlbum && rawAlbum.coverArt) {
+      normalized.coverArt = rawAlbum.coverArt
+    }
+
+    return normalized
   },
 
   // -------------------------------------------------------------------------

@@ -107,6 +107,9 @@
             <TrackMenuItem v-if="cached" icon="trash" class="on-top" @click="clearTrackCache">
               Cache
             </TrackMenuItem>
+            <TrackMenuItem icon="refresh" class="on-top" @click="refreshCover">
+              Refresh cover
+            </TrackMenuItem>
           </OverflowMenu>
         </div>
       </div>
@@ -217,6 +220,7 @@
     getAlbumListenBrainzUrl,
     getArtistListenBrainzUrl,
   } from '@/shared/musicbrainz'
+  import { refreshAlbumCover } from '@/shared/refreshCover'
 
   export default defineComponent({
     props: {
@@ -697,6 +701,31 @@
         }
       }
 
+      async function refreshCover() {
+        if (!albumId.value) {
+          return
+        }
+
+        loader.showLoading()
+
+        try {
+          var updated = await refreshAlbumCover({
+            albumId: albumId.value,
+            api: api,
+            cacheStore: cacheStore,
+            playerStore: playerStore
+          })
+
+          if (updated) {
+            album.value = updated
+          }
+        } catch (error) {
+          console.error('[TrackInfo] Failed to refresh cover:', error)
+        } finally {
+          loader.hideLoading()
+        }
+      }
+
       watch(
         function () {
           return [props.visible, props.track ? props.track.id : null]
@@ -742,6 +771,7 @@
         createPlaylist: createPlaylist,
         cacheTrack: cacheTrack,
         clearTrackCache: clearTrackCache,
+        refreshCover: refreshCover,
       }
     },
   })

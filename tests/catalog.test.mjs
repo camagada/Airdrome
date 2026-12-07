@@ -26,7 +26,8 @@ import {
   parseRetryAfterMs,
   computeBackoffMs,
   shouldRevalidateCachedImage,
-  DEFAULT_IMAGE_REVALIDATE_TTL_MS
+  DEFAULT_IMAGE_REVALIDATE_TTL_MS,
+  withCacheBuster
 } from '../src/shared/cacheHelpers.js'
 import { parseEnvFile } from '../scripts/sync-catalog.mjs'
 
@@ -371,4 +372,16 @@ test('pickArtistHeroImage uses artist.image or falls back to most recent album c
 
   assert.equal(pickArtistHeroImage({ image: null, albums: [] }, 1000), null)
   assert.equal(pickArtistHeroImage(null, 1000), null)
+})
+
+test('withCacheBuster appends or replaces _cb query parameter cleanly', function() {
+  assert.equal(
+    withCacheBuster('https://nav.example/rest/getCoverArt?id=al1&size=300', 12345),
+    'https://nav.example/rest/getCoverArt?id=al1&size=300&_cb=12345'
+  )
+  assert.equal(
+    withCacheBuster('https://nav.example/rest/getCoverArt?id=al1&_cb=111&size=300', 222),
+    'https://nav.example/rest/getCoverArt?id=al1&size=300&_cb=222'
+  )
+  assert.equal(withCacheBuster(null, 123), null)
 })
