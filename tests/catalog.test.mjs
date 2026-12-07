@@ -41,8 +41,11 @@ import {
   upgradeItunesArtworkUrl,
   parseItunesResults,
   pickCoverArtArchiveImage,
-  searchExternalCovers
+  searchCoverArtArchive,
+  searchExternalCovers,
+  ensureHttpsUrl
 } from '../src/shared/coverSearch.js'
+import { mbFetchJson, clearMusicBrainzCache } from '../src/shared/musicbrainz.js'
 import {
   setCoverOverride,
   getCoverOverride,
@@ -728,4 +731,92 @@ test('artist coverOverrides, applyArtistCustomCover and resetArtistCoverOverride
   removeArtistCoverOverride('same-id', mockStorage)
   assert.equal(getArtistCoverOverride('same-id', mockStorage), null)
   assert.equal(getCoverOverride({ albumId: 'same-id' }, mockStorage), 'https://album/cover.jpg')
+})
+
+test('ensureHttpsUrl upgrades public http URLs and preserves private/local hosts', function() {
+  assert.equal(
+    ensureHttpsUrl('http://coverartarchive.org/release/abc/front-500.jpg'),
+    'https://coverartarchive.org/release/abc/front-500.jpg'
+  )
+  assert.equal(ensureHttpsUrl('http://127.0.0.1:4533/rest/getCoverArt'), 'http://127.0.0.1:4533/rest/getCoverArt')
+  assert.equal(ensureHttpsUrl('http://100.87.165.32:4533/rest/getCoverArt'), 'http://100.87.165.32:4533/rest/getCoverArt')
+
+  var caaPicked = pickCoverArtArchiveImage({
+    images: [
+      {
+        front: true,
+        image: 'http://coverartarchive.org/release/1/front.jpg',
+        thumbnails: { '500': 'http://coverartarchive.org/release/1/front-500.jpg' }
+      }
+    ]
+  })
+  assert.equal(caaPicked.thumbUrl, 'https://coverartarchive.org/release/1/front-500.jpg')
+  assert.equal(caaPicked.imageUrl, 'https://coverartarchive.org/release/1/front-500.jpg')
+})
+
+test('searchCoverArtArchive skips releases marked front:false without fetching CAA', async function() {
+  clearMusicBrainzCache()
+  var caaCalls = []
+
+  var results = await searchCoverArtArchive('Skippable Query', async function(url) {
+    if (url.includes('musicbrainz.org')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async function() {
+          return {
+            releases: [
+              { id: 'rel-no-art', title: 'No Art', 'cover-art-archive': { artwork: false, front: false } },
+              { id: 'rel-with-art', title: 'Has Art', 'cover-art-archive': { artwork: true, front: true } }
+            ]
+          }
+        }
+      }
+    }
+
+    caaCalls.push(url)
+    return {
+      ok: true,
+      status: 200,
+      json: async function() {
+        return {
+          images: [{ front: true, image: 'http://coverartarchive.org/release/rel-with-art/front.jpg' }]
+        }
+      }
+    }
+  })
+
+  assert.deepEqual(caaCalls, ['https://coverartarchive.org/release/rel-with-art'])
+  assert.equal(results.length, 1)
+  assert.equal(results[0].imageUrl, 'https://coverartarchive.org/release/rel-with-art/front.jpg')
+})
+
+test('mbFetchJson retries once on 503 and caches successful responses', async function() {
+  clearMusicBrainzCache()
+  var attempts = 0
+
+  var data = await mbFetchJson('https://musicbrainz.org/ws/2/artist/?query=test&fmt=json', async function() {
+    attempts += 1
+
+    if (attempts === 1) {
+      return { ok: false, status: 503, statusText: 'Service Unavailable' }
+    }
+
+    return {
+      ok: true,
+      status: 200,
+      json: async function() { return { artists: [{ id: 'a1' }] } }
+    }
+  })
+
+  assert.equal(attempts, 2)
+  assert.equal(data.artists[0].id, 'a1')
+
+  // Second call hits in-memory cache (attempts stays 2)
+  var cached = await mbFetchJson('https://musicbrainz.org/ws/2/artist/?query=test&fmt=json', async function() {
+    attempts += 1
+    return { ok: true, status: 200, json: async function() { return {} } }
+  })
+  assert.equal(attempts, 2)
+  assert.equal(cached.artists[0].id, 'a1')
 })

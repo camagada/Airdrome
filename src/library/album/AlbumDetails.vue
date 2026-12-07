@@ -247,7 +247,11 @@
               artistName = result.artists[0].name
             }
 
-            listenBrainzUrl.value = await getAlbumListenBrainzUrl(artistName, result.name)
+            try {
+              listenBrainzUrl.value = await getAlbumListenBrainzUrl(artistName, result.name)
+            } catch (err) {
+              listenBrainzUrl.value = null
+            }
           }
         } finally {
           loader.hideLoading()

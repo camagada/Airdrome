@@ -392,7 +392,11 @@
           if (artist.value.musicBrainzUrl) {
             listenBrainzUrl.value = artist.value.musicBrainzUrl
           } else {
-            listenBrainzUrl.value = await getArtistListenBrainzUrl(artist.value.name)
+            try {
+              listenBrainzUrl.value = await getArtistListenBrainzUrl(artist.value.name)
+            } catch (err) {
+              listenBrainzUrl.value = null
+            }
           }
         } finally {
           loader.hideLoading()

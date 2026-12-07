@@ -3,7 +3,35 @@
 // Search external cover art providers (iTunes Search API and MusicBrainz /
 // Cover Art Archive) directly from the browser.
 
+import { mbFetchJson } from './musicbrainz.js'
+
 var CAA_CONCURRENCY = 4
+var caaNotFoundCache = new Set()
+
+/**
+ * Upgrade public `http://` URLs to `https://` to prevent Mixed Content warnings
+ * when the app is served over HTTPS. Preserves localhost and private LAN/Tailscale IPs.
+ *
+ * @param {string|null|undefined} url
+ * @returns {string}
+ */
+export function ensureHttpsUrl(url) {
+  if (!url) {
+    return ''
+  }
+
+  var str = String(url)
+
+  if (str.indexOf('http://') !== 0) {
+    return str
+  }
+
+  if (/^http:\/\/(localhost|127\.|10\.|192\.168\.|100\.)/i.test(str)) {
+    return str
+  }
+
+  return 'https://' + str.slice(7)
+}
 
 /**
  * Upgrade an iTunes `artworkUrl100` URL to 600x600 resolution.
@@ -16,7 +44,9 @@ export function upgradeItunesArtworkUrl(url) {
     return ''
   }
 
-  return String(url).replace(/\/\d+x\d+bb(\.[a-z0-9]+)$/i, '/600x600bb$1')
+  return ensureHttpsUrl(
+    String(url).replace(/\/\d+x\d+bb(\.[a-z0-9]+)$/i, '/600x600bb$1')
+  )
 }
 
 /**
@@ -109,8 +139,8 @@ export function pickCoverArtArchiveImage(caaJson) {
   }
 
   return {
-    thumbUrl: thumbUrl || imageUrl,
-    imageUrl: imageUrl
+    thumbUrl: ensureHttpsUrl(thumbUrl || imageUrl),
+    imageUrl: ensureHttpsUrl(imageUrl)
   }
 }
 
@@ -152,14 +182,21 @@ export async function searchCoverArtArchive(query, fetchFn) {
   var fetcher = fetchFn || window.fetch.bind(window)
   var mbUrl = 'https://musicbrainz.org/ws/2/release/?query=' +
     encodeURIComponent(query) + '&fmt=json&limit=8'
-  var mbRes = await fetcher(mbUrl, { headers: { Accept: 'application/json' } })
+  var mbJson = await mbFetchJson(mbUrl, fetcher)
+  var rawReleases = mbJson && Array.isArray(mbJson.releases) ? mbJson.releases.slice(0, 8) : []
+  var releases = rawReleases.filter(function(rel) {
+    if (!rel || !rel.id || caaNotFoundCache.has(rel.id)) {
+      return false
+    }
 
-  if (!mbRes || !mbRes.ok) {
-    throw new Error('MusicBrainz search failed (' + (mbRes ? mbRes.status : 'no response') + ')')
-  }
+    var caaMeta = rel['cover-art-archive']
 
-  var mbJson = await mbRes.json()
-  var releases = mbJson && Array.isArray(mbJson.releases) ? mbJson.releases.slice(0, 8) : []
+    if (caaMeta && (caaMeta.front === false || caaMeta.artwork === false)) {
+      return false
+    }
+
+    return true
+  })
 
   if (!releases.length) {
     return []
@@ -182,6 +219,14 @@ export async function searchCoverArtArchive(query, fetchFn) {
         })
 
         if (!caaRes || !caaRes.ok) {
+          if (caaRes && caaRes.status === 404) {
+            if (caaNotFoundCache.size > 500) {
+              caaNotFoundCache.clear()
+            }
+
+            caaNotFoundCache.add(rel.id)
+          }
+
           continue
         }
 

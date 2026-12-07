@@ -121,7 +121,7 @@ export async function applyCustomCover(params) {
   }
 
   if (cacheStore && cacheStore.invalidateCoverArtCache) {
-    await cacheStore.invalidateCoverArtCache(coverIds)
+    await cacheStore.invalidateCoverArtCache(coverIds, [album.image])
   }
 
   var updatedAlbum = Object.assign({}, album)
@@ -184,7 +184,10 @@ export async function resetAlbumCoverOverride(params) {
   }
 
   if (cacheStore && cacheStore.invalidateCoverArtCache) {
-    await cacheStore.invalidateCoverArtCache(coverIds)
+    await cacheStore.invalidateCoverArtCache(
+      coverIds,
+      freshAlbum && freshAlbum.image ? [freshAlbum.image] : []
+    )
   }
 
   if (freshAlbum && freshAlbum.image) {
@@ -232,7 +235,7 @@ export async function applyArtistCustomCover(params) {
       coverIds.push(String(artist.coverArt))
     }
 
-    await cacheStore.invalidateCoverArtCache(coverIds)
+    await cacheStore.invalidateCoverArtCache(coverIds, [artist.image])
   }
 
   return Object.assign({}, artist, { image: imageUrl })
@@ -286,7 +289,10 @@ export async function resetArtistCoverOverride(params) {
       coverIds.push(String(coverArt))
     }
 
-    await cacheStore.invalidateCoverArtCache(coverIds)
+    await cacheStore.invalidateCoverArtCache(
+      coverIds,
+      freshArtist && freshArtist.image ? [freshArtist.image] : []
+    )
   }
 
   if (freshArtist && freshArtist.image && freshArtist.image.indexOf('/rest/getCoverArt') !== -1) {

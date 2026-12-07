@@ -1063,13 +1063,15 @@ export var useCacheStore = defineStore('albumCache', {
 
     /**
      * Remove cached cover-art responses matching any of the given Subsonic
-     * cover IDs from both the Service Worker runtime cache and the offline
-     * image cache.
+     * cover IDs or known URLs from both the Service Worker runtime cache and
+     * the offline image cache. Deletes known URLs directly in O(1) first, and
+     * gracefully ignores `AbortError` ("Operation too large") on huge caches.
      *
      * @param {string|string[]} coverIds
+     * @param {string[]} [knownUrls]
      * @returns {Promise<void>}
      */
-    invalidateCoverArtCache: async function(coverIds) {
+    invalidateCoverArtCache: async function(coverIds, knownUrls) {
       if (typeof caches === 'undefined') {
         return
       }
@@ -1083,7 +1085,9 @@ export var useCacheStore = defineStore('albumCache', {
         }
       }
 
-      if (!targetIds.size) {
+      var urlsToDelete = Array.isArray(knownUrls) ? knownUrls.filter(Boolean) : []
+
+      if (!targetIds.size && !urlsToDelete.length) {
         return
       }
 
@@ -1092,6 +1096,15 @@ export var useCacheStore = defineStore('albumCache', {
       for (var c = 0; c < cacheNames.length; c++) {
         try {
           var cache = await caches.open(cacheNames[c])
+
+          for (var u = 0; u < urlsToDelete.length; u++) {
+            await cache.delete(urlsToDelete[u])
+          }
+
+          if (!targetIds.size) {
+            continue
+          }
+
           var keys = await cache.keys()
 
           for (var k = 0; k < keys.length; k++) {
@@ -1108,7 +1121,11 @@ export var useCacheStore = defineStore('albumCache', {
             }
           }
         } catch (err) {
-          console.warn('[cache] invalidateCoverArtCache failed for', cacheNames[c], err)
+          // Chromium throws AbortError ("Operation too large") when calling
+          // cache.keys() on a cache with thousands of large image responses.
+          if (!err || err.name !== 'AbortError') {
+            console.warn('[cache] invalidateCoverArtCache failed for', cacheNames[c], err)
+          }
         }
       }
     }
