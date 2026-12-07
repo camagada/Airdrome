@@ -620,3 +620,46 @@ test('coverOverrides and applyCustomCover / resetAlbumCoverOverride persist and 
   removeCoverOverride({ albumId: 'al1' }, mockStorage)
   assert.equal(getCoverOverride({ albumId: 'al1' }, mockStorage), null)
 })
+
+test('resetAlbumCoverOverride falls back to getAlbumDetails when offline', async function() {
+  var storeMap = new Map()
+  var mockStorage = {
+    getItem: function(k) { return storeMap.has(k) ? storeMap.get(k) : null },
+    setItem: function(k, v) { storeMap.set(k, String(v)) }
+  }
+
+  setCoverOverride({ albumId: 'al1', coverArt: 'cov1', url: 'https://itunes/600x600bb.jpg' }, mockStorage)
+
+  var playerStore = {
+    track: { id: 't1', albumId: 'al1', image: 'https://itunes/600x600bb.jpg' },
+    queue: [{ id: 't1', albumId: 'al1', image: 'https://itunes/600x600bb.jpg' }]
+  }
+
+  var restored = await resetAlbumCoverOverride({
+    albumId: 'al1',
+    coverArt: 'cov1',
+    api: {
+      refreshAlbumDetails: async function() {
+        throw new Error('Offline')
+      },
+      getAlbumDetails: async function() {
+        return {
+          id: 'al1',
+          coverArt: 'cov1',
+          image: 'https://subsonic/rest/getCoverArt?id=cov1&size=300',
+          tracks: [{ id: 't1', image: 'https://subsonic/rest/getCoverArt?id=cov1&size=300' }]
+        }
+      }
+    },
+    cacheStore: {
+      invalidateCoverArtCache: async function() {}
+    },
+    playerStore: playerStore,
+    storage: mockStorage
+  })
+
+  assert.equal(getCoverOverride({ albumId: 'al1' }, mockStorage), null)
+  assert.ok(restored.image.includes('https://subsonic/rest/getCoverArt?id=cov1&size=300'))
+  assert.equal(playerStore.track.image, restored.image)
+  assert.equal(playerStore.queue[0].image, restored.image)
+})

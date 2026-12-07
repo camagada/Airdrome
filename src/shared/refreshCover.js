@@ -164,7 +164,14 @@ export async function resetAlbumCoverOverride(params) {
 
   removeCoverOverride({ albumId: albumId, coverArt: coverArt }, storage)
 
-  var freshAlbum = await api.refreshAlbumDetails(albumId)
+  var freshAlbum = null
+
+  try {
+    freshAlbum = await api.refreshAlbumDetails(albumId)
+  } catch (err) {
+    // Offline or server error: fall back to local catalog / getAlbumDetails
+    freshAlbum = await api.getAlbumDetails(albumId)
+  }
 
   var coverIds = [String(albumId)]
 
