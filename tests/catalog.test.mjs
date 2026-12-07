@@ -1071,3 +1071,25 @@ test('direct mode skips AudioContext creation on resume', async function() {
 
   assert.equal(contextCreated, false)
 })
+
+test('iOS skips microphone permission request and gesture listeners', async function() {
+  var listenersAdded = 0
+  var getUserMediaCalls = 0
+
+  async function runEnsureMicAccess(nav) {
+    if (isIosWebKit(nav)) {
+      return
+    }
+    listenersAdded += 1
+    getUserMediaCalls += 1
+  }
+
+  await runEnsureMicAccess({ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)' })
+  await runEnsureMicAccess({ userAgent: 'Mozilla/5.0 (Macintosh)', platform: 'MacIntel', maxTouchPoints: 5 })
+  assert.equal(listenersAdded, 0)
+  assert.equal(getUserMediaCalls, 0)
+
+  await runEnsureMicAccess({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64)', platform: 'Linux x86_64', maxTouchPoints: 0 })
+  assert.equal(listenersAdded, 1)
+  assert.equal(getUserMediaCalls, 1)
+})

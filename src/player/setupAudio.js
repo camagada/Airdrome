@@ -7,6 +7,7 @@ import { watch } from 'vue'
 import { throttle } from 'lodash-es'
 import { sleep } from '@/shared/utils'
 import { audio, storedReplayGainMode } from './audio'
+import { isIosWebKit } from './audioStability'
 import { claimSession, onPlaybackStopped, onUnload } from './session'
 
 var mediaSession = navigator.mediaSession
@@ -522,6 +523,10 @@ export async function setupAudio(playerStore, mainStore) {
    * @returns {Promise<void>}
    */
   async function ensureMicAccess() {
+    if (isIosWebKit()) {
+      return
+    }
+
     var state = 'prompt'
 
     if (navigator.permissions && navigator.permissions.query) {
