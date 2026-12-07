@@ -30,7 +30,18 @@ import {
   withCacheBuster
 } from '../src/shared/cacheHelpers.js'
 import { parseEnvFile } from '../scripts/sync-catalog.mjs'
-import { refreshAlbumCover } from '../src/shared/refreshCover.js'
+import { refreshAlbumCover, applyCustomCover, resetAlbumCoverOverride } from '../src/shared/refreshCover.js'
+import {
+  upgradeItunesArtworkUrl,
+  parseItunesResults,
+  pickCoverArtArchiveImage,
+  searchExternalCovers
+} from '../src/shared/coverSearch.js'
+import {
+  setCoverOverride,
+  getCoverOverride,
+  removeCoverOverride
+} from '../src/shared/coverOverrides.js'
 
 test('extractGenreKeys extracts unique genres from genres array or string', function() {
   assert.deepEqual(
@@ -485,4 +496,127 @@ test('refreshAlbumCover preserves cached cover when API or image fetch fails', a
 
   assert.equal(invalidated, false)
   assert.equal(playerStore.track.image, originalImg)
+})
+
+test('coverSearch parses iTunes and Cover Art Archive responses and isolates failures', async function() {
+  assert.equal(
+    upgradeItunesArtworkUrl('https://is1-ssl.mzstatic.com/image/thumb/Music/100x100bb.jpg'),
+    'https://is1-ssl.mzstatic.com/image/thumb/Music/600x600bb.jpg'
+  )
+
+  var itunesParsed = parseItunesResults({
+    results: [
+      {
+        collectionId: 99,
+        collectionName: 'Acústico MTV',
+        artistName: 'Legião Urbana',
+        artworkUrl100: 'https://is1-ssl.mzstatic.com/image/thumb/Music/100x100bb.jpg'
+      }
+    ]
+  })
+  assert.equal(itunesParsed.length, 1)
+  assert.equal(itunesParsed[0].source, 'itunes')
+  assert.equal(itunesParsed[0].imageUrl, 'https://is1-ssl.mzstatic.com/image/thumb/Music/600x600bb.jpg')
+
+  var caaPicked = pickCoverArtArchiveImage({
+    images: [
+      { front: false, image: 'https://caa/back.jpg', thumbnails: { '500': 'https://caa/back-500.jpg' } },
+      { front: true, image: 'https://caa/front.jpg', thumbnails: { '500': 'https://caa/front-500.jpg', '1200': 'https://caa/front-1200.jpg' } }
+    ]
+  })
+  assert.deepEqual(caaPicked, {
+    thumbUrl: 'https://caa/front-500.jpg',
+    imageUrl: 'https://caa/front-1200.jpg'
+  })
+
+  // Simulate MusicBrainz failing (503) while iTunes succeeds
+  var searchRes = await searchExternalCovers('Legião Urbana', async function(url) {
+    if (url.includes('itunes.apple.com')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async function() {
+          return {
+            results: [
+              {
+                collectionId: 1,
+                collectionName: 'Dois',
+                artistName: 'Legião Urbana',
+                artworkUrl100: 'https://is1-ssl.mzstatic.com/image/thumb/Music/100x100bb.jpg'
+              }
+            ]
+          }
+        }
+      }
+    }
+
+    return { ok: false, status: 503 }
+  })
+
+  assert.equal(searchRes.candidates.length, 1)
+  assert.equal(searchRes.candidates[0].source, 'itunes')
+  assert.equal(searchRes.errors.length, 1)
+})
+
+test('coverOverrides and applyCustomCover / resetAlbumCoverOverride persist and sync player state', async function() {
+  var storeMap = new Map()
+  var mockStorage = {
+    getItem: function(k) { return storeMap.has(k) ? storeMap.get(k) : null },
+    setItem: function(k, v) { storeMap.set(k, String(v)) }
+  }
+
+  setCoverOverride({ albumId: 'al1', coverArt: 'cov1', url: 'https://itunes/600x600bb.jpg' }, mockStorage)
+  assert.equal(getCoverOverride({ albumId: 'al1' }, mockStorage), 'https://itunes/600x600bb.jpg')
+  assert.equal(getCoverOverride({ coverArt: 'cov1' }, mockStorage), 'https://itunes/600x600bb.jpg')
+
+  var playerStore = {
+    track: { id: 't1', albumId: 'al1', image: 'https://subsonic/old' },
+    queue: [{ id: 't1', albumId: 'al1', image: 'https://subsonic/old' }]
+  }
+  var invalidated = []
+  var applied = await applyCustomCover({
+    album: { id: 'al1', coverArt: 'cov1', image: 'https://subsonic/old', tracks: [{ id: 't1', image: 'https://subsonic/old' }] },
+    imageUrl: 'https://caa/front-1200.jpg',
+    cacheStore: {
+      invalidateCoverArtCache: async function(ids) { invalidated = ids }
+    },
+    playerStore: playerStore,
+    storage: mockStorage
+  })
+
+  assert.deepEqual(invalidated, ['al1', 'cov1'])
+  assert.equal(applied.image, 'https://caa/front-1200.jpg')
+  assert.equal(applied.tracks[0].image, 'https://caa/front-1200.jpg')
+  assert.equal(playerStore.track.image, 'https://caa/front-1200.jpg')
+  assert.equal(playerStore.queue[0].image, 'https://caa/front-1200.jpg')
+  assert.equal(getCoverOverride({ albumId: 'al1' }, mockStorage), 'https://caa/front-1200.jpg')
+
+  var restored = await resetAlbumCoverOverride({
+    albumId: 'al1',
+    coverArt: 'cov1',
+    api: {
+      refreshAlbumDetails: async function() {
+        return {
+          id: 'al1',
+          coverArt: 'cov1',
+          image: 'https://subsonic/rest/getCoverArt?id=cov1&size=300',
+          tracks: [{ id: 't1', image: 'https://subsonic/rest/getCoverArt?id=cov1&size=300' }]
+        }
+      }
+    },
+    cacheStore: {
+      invalidateCoverArtCache: async function() {}
+    },
+    playerStore: playerStore,
+    storage: mockStorage
+  })
+
+  assert.equal(getCoverOverride({ albumId: 'al1' }, mockStorage), null)
+  assert.ok(restored.image.includes('https://subsonic/rest/getCoverArt?id=cov1&size=300'))
+  assert.ok(restored.image.includes('_cb='))
+  assert.equal(playerStore.track.image, restored.image)
+  assert.equal(playerStore.queue[0].image, restored.image)
+
+  removeCoverOverride({ albumId: 'al1' }, mockStorage)
+  assert.equal(getCoverOverride({ albumId: 'al1' }, mockStorage), null)
 })

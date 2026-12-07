@@ -4,6 +4,7 @@
 // var, function expressions and explicit property access.
 
 import { startCase, uniqBy } from 'lodash-es'
+import { getCoverOverride } from '@/shared/coverOverrides'
 
 export var normalizeMethods = {
   /**
@@ -30,12 +31,15 @@ export var normalizeMethods = {
       artists = item.artists
     }
 
-    var image = undefined
+    var override = getCoverOverride({ albumId: item.albumId, coverArt: item.coverArt })
+    var image = override || undefined
 
-    if (item.albumId) {
-      image = this.getCoverArtUrl({ coverArt: item.albumId })
-    } else {
-      image = this.getCoverArtUrl(item)
+    if (!image) {
+      if (item.albumId) {
+        image = this.getCoverArtUrl({ coverArt: item.albumId })
+      } else {
+        image = this.getCoverArtUrl(item)
+      }
     }
 
     return {
@@ -95,12 +99,15 @@ export var normalizeMethods = {
       musicBrainzUrl = 'https://listenbrainz.org/album/' + item.musicBrainzId
     }
 
+    var albumOverride = getCoverOverride({ albumId: item.id, coverArt: item.coverArt })
+
     return {
       id: item.id,
       name: item.name,
+      coverArt: item.coverArt,
       description: (item.notes || '').replace(/<a[^>]*>.*?<\/a>/gm, ''),
       artists: artists,
-      image: this.getCoverArtUrl(item),
+      image: albumOverride || this.getCoverArtUrl(item),
       year: item.year || 0,
       favourite: !!item.starred,
       genres: this.normalizeGenres(item),

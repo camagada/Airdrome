@@ -198,6 +198,17 @@
         />
       </div>
     </Teleport>
+
+    <ChooseCoverModal
+      :visible="showCoverModal"
+      :album="album"
+      :fallback-artist="artistNames"
+      :fallback-album="albumName"
+      :applying="isRefreshingCover"
+      @close="showCoverModal = false"
+      @apply="onApplyCover"
+      @reset="onResetCover"
+    />
   </div>
 </template>
 
@@ -209,6 +220,7 @@
   import IconYouTube from '@/shared/components/IconYouTube.vue'
   import IconYouTubeMusic from '@/shared/components/IconYouTubeMusic.vue'
   import EditPlaylistModal from '@/library/playlist/EditPlaylistModal.vue'
+  import ChooseCoverModal from '@/library/album/ChooseCoverModal.vue'
   import fallbackImage from '@/shared/assets/fallback.svg'
   import { useFavouriteStore } from '@/library/favourite/store'
   import { usePlaylistStore } from '@/library/playlist/store'
@@ -220,7 +232,7 @@
     getAlbumListenBrainzUrl,
     getArtistListenBrainzUrl,
   } from '@/shared/musicbrainz'
-  import { refreshAlbumCover } from '@/shared/refreshCover'
+  import { applyCustomCover, resetAlbumCoverOverride } from '@/shared/refreshCover'
 
   export default defineComponent({
     props: {
@@ -238,6 +250,7 @@
       IconYouTube: IconYouTube,
       IconYouTubeMusic: IconYouTubeMusic,
       EditPlaylistModal: EditPlaylistModal,
+      ChooseCoverModal: ChooseCoverModal,
     },
 
     setup: function (props) {
@@ -701,9 +714,49 @@
         }
       }
 
+      var showCoverModal = ref(false)
       var isRefreshingCover = ref(false)
 
-      async function refreshCover() {
+      function refreshCover() {
+        if (!albumId.value) {
+          return
+        }
+
+        showCoverModal.value = true
+      }
+
+      async function onApplyCover(candidate) {
+        var targetAlbum = album.value || (albumId.value ? { id: albumId.value, tracks: [] } : null)
+
+        if (!targetAlbum || !candidate || !candidate.imageUrl || isRefreshingCover.value) {
+          return
+        }
+
+        isRefreshingCover.value = true
+        loader.showLoading()
+
+        try {
+          var updated = await applyCustomCover({
+            album: targetAlbum,
+            imageUrl: candidate.imageUrl,
+            cacheStore: cacheStore,
+            playerStore: playerStore
+          })
+
+          if (updated) {
+            album.value = updated
+          }
+
+          showCoverModal.value = false
+        } catch (error) {
+          console.error('[TrackInfo] Failed to apply custom cover:', error)
+        } finally {
+          isRefreshingCover.value = false
+          loader.hideLoading()
+        }
+      }
+
+      async function onResetCover() {
         if (!albumId.value || isRefreshingCover.value) {
           return
         }
@@ -712,18 +765,21 @@
         loader.showLoading()
 
         try {
-          var updated = await refreshAlbumCover({
+          var restored = await resetAlbumCoverOverride({
             albumId: albumId.value,
+            coverArt: album.value ? album.value.coverArt : null,
             api: api,
             cacheStore: cacheStore,
             playerStore: playerStore
           })
 
-          if (updated) {
-            album.value = updated
+          if (restored) {
+            album.value = restored
           }
+
+          showCoverModal.value = false
         } catch (error) {
-          console.error('[TrackInfo] Failed to refresh cover:', error)
+          console.error('[TrackInfo] Failed to reset cover:', error)
         } finally {
           isRefreshingCover.value = false
           loader.hideLoading()
@@ -775,8 +831,11 @@
         createPlaylist: createPlaylist,
         cacheTrack: cacheTrack,
         clearTrackCache: clearTrackCache,
+        showCoverModal: showCoverModal,
         isRefreshingCover: isRefreshingCover,
         refreshCover: refreshCover,
+        onApplyCover: onApplyCover,
+        onResetCover: onResetCover,
       }
     },
   })
