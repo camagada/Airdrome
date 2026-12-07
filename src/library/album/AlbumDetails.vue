@@ -423,7 +423,14 @@
         await radioStore.radioAlbum(album.value.tracks, album.value.artists)
       }
 
+      var isRefreshingCover = ref(false)
+
       async function refreshCover() {
+        if (isRefreshingCover.value) {
+          return
+        }
+
+        isRefreshingCover.value = true
         loader.showLoading()
 
         try {
@@ -440,6 +447,7 @@
         } catch (error) {
           console.error('[AlbumDetails] Failed to refresh cover:', error)
         } finally {
+          isRefreshingCover.value = false
           loader.hideLoading()
         }
       }
@@ -470,6 +478,7 @@
         toggleFavourite: toggleFavourite,
         cacheAlbum: cacheAlbum,
         clearAlbumCache: clearAlbumCache,
+        isRefreshingCover: isRefreshingCover,
         refreshCover: refreshCover,
         listenBrainzUrl: listenBrainzUrl,
       }

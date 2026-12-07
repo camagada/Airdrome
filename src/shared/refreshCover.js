@@ -3,16 +3,19 @@
 // Shared helper to refresh an album's cover art from the server, invalidate
 // cached cover entries and update any matching track in the player/queue.
 
-import { withCacheBuster } from '@/shared/cacheHelpers'
+import { withCacheBuster } from './cacheHelpers.js'
 
 /**
  * Refresh an album's cover art from the server and update UI/player state.
+ * Only invalidates the existing cached cover after verifying that both the
+ * album metadata and the new cover image can be fetched from the server.
  *
  * @param {Object} params
  * @param {string} params.albumId
  * @param {Object} params.api
  * @param {Object} params.cacheStore
  * @param {Object} [params.playerStore]
+ * @param {function(string, Object=): Promise<Response>} [params.fetchFn]
  * @returns {Promise<Object|null>}
  */
 export async function refreshAlbumCover(params) {
@@ -20,39 +23,32 @@ export async function refreshAlbumCover(params) {
   var api = params.api
   var cacheStore = params.cacheStore
   var playerStore = params.playerStore
+  var fetchFn = params.fetchFn || window.fetch.bind(window)
 
   if (!albumId) {
     return null
   }
 
-  var freshAlbum = null
-
-  try {
-    freshAlbum = await api.refreshAlbumDetails(albumId)
-  } catch (err) {
-    // Offline or transient API error: still try cache invalidation with albumId
-    freshAlbum = await api.getAlbumDetails(albumId)
-  }
-
-  var coverIds = [String(albumId)]
-
-  if (freshAlbum && freshAlbum.coverArt) {
-    coverIds.push(String(freshAlbum.coverArt))
-  }
-
-  await cacheStore.invalidateCoverArtCache(coverIds)
+  var freshAlbum = await api.refreshAlbumDetails(albumId)
 
   if (!freshAlbum || !freshAlbum.image) {
     return freshAlbum
   }
 
   var freshImage = withCacheBuster(freshAlbum.image, Date.now())
+  var response = await fetchFn(freshImage, { cache: 'reload' })
 
-  try {
-    await window.fetch(freshImage, { cache: 'reload' })
-  } catch (err) {
-    // Ignore network preload error; browser <img> will retry on render
+  if (!response || !response.ok) {
+    throw new Error('Failed to fetch refreshed cover art')
   }
+
+  var coverIds = [String(albumId)]
+
+  if (freshAlbum.coverArt) {
+    coverIds.push(String(freshAlbum.coverArt))
+  }
+
+  await cacheStore.invalidateCoverArtCache(coverIds)
 
   freshAlbum.image = freshImage
 

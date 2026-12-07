@@ -701,11 +701,14 @@
         }
       }
 
+      var isRefreshingCover = ref(false)
+
       async function refreshCover() {
-        if (!albumId.value) {
+        if (!albumId.value || isRefreshingCover.value) {
           return
         }
 
+        isRefreshingCover.value = true
         loader.showLoading()
 
         try {
@@ -722,6 +725,7 @@
         } catch (error) {
           console.error('[TrackInfo] Failed to refresh cover:', error)
         } finally {
+          isRefreshingCover.value = false
           loader.hideLoading()
         }
       }
@@ -771,6 +775,7 @@
         createPlaylist: createPlaylist,
         cacheTrack: cacheTrack,
         clearTrackCache: clearTrackCache,
+        isRefreshingCover: isRefreshingCover,
         refreshCover: refreshCover,
       }
     },

@@ -30,6 +30,7 @@ import {
   withCacheBuster
 } from '../src/shared/cacheHelpers.js'
 import { parseEnvFile } from '../scripts/sync-catalog.mjs'
+import { refreshAlbumCover } from '../src/shared/refreshCover.js'
 
 test('extractGenreKeys extracts unique genres from genres array or string', function() {
   assert.deepEqual(
@@ -384,4 +385,104 @@ test('withCacheBuster appends or replaces _cb query parameter cleanly', function
     'https://nav.example/rest/getCoverArt?id=al1&size=300&_cb=222'
   )
   assert.equal(withCacheBuster(null, 123), null)
+})
+
+test('refreshAlbumCover updates image and invalidates cache on success', async function() {
+  var invalidated = []
+  var fetchedUrl = null
+  var playerStore = {
+    track: { id: 't1', albumId: 'al1', image: 'https://nav/rest/getCoverArt?id=al1&size=300' },
+    queue: [
+      { id: 't1', albumId: 'al1', image: 'https://nav/rest/getCoverArt?id=al1&size=300' },
+      { id: 't2', albumId: 'al2', image: 'https://nav/rest/getCoverArt?id=al2&size=300' }
+    ]
+  }
+
+  var updated = await refreshAlbumCover({
+    albumId: 'al1',
+    api: {
+      refreshAlbumDetails: async function() {
+        return {
+          id: 'al1',
+          coverArt: 'cov-1',
+          image: 'https://nav/rest/getCoverArt?id=cov-1&size=300',
+          tracks: [{ id: 't1', image: 'https://nav/rest/getCoverArt?id=cov-1&size=300' }]
+        }
+      }
+    },
+    cacheStore: {
+      invalidateCoverArtCache: async function(ids) {
+        invalidated = ids
+      }
+    },
+    playerStore: playerStore,
+    fetchFn: async function(url) {
+      fetchedUrl = url
+      return { ok: true, status: 200 }
+    }
+  })
+
+  assert.ok(fetchedUrl.includes('_cb='))
+  assert.deepEqual(invalidated, ['al1', 'cov-1'])
+  assert.equal(updated.image, fetchedUrl)
+  assert.equal(updated.tracks[0].image, fetchedUrl)
+  assert.equal(playerStore.track.image, fetchedUrl)
+  assert.equal(playerStore.queue[0].image, fetchedUrl)
+  assert.equal(playerStore.queue[1].image, 'https://nav/rest/getCoverArt?id=al2&size=300')
+})
+
+test('refreshAlbumCover preserves cached cover when API or image fetch fails', async function() {
+  var invalidated = false
+  var originalImg = 'https://nav/rest/getCoverArt?id=al1&size=300'
+  var playerStore = {
+    track: { id: 't1', albumId: 'al1', image: originalImg },
+    queue: [{ id: 't1', albumId: 'al1', image: originalImg }]
+  }
+
+  await assert.rejects(function() {
+    return refreshAlbumCover({
+      albumId: 'al1',
+      api: {
+        refreshAlbumDetails: async function() {
+          throw new Error('Offline')
+        }
+      },
+      cacheStore: {
+        invalidateCoverArtCache: async function() {
+          invalidated = true
+        }
+      },
+      playerStore: playerStore,
+      fetchFn: async function() {
+        return { ok: true, status: 200 }
+      }
+    })
+  })
+
+  assert.equal(invalidated, false)
+  assert.equal(playerStore.track.image, originalImg)
+  assert.equal(playerStore.queue[0].image, originalImg)
+
+  await assert.rejects(function() {
+    return refreshAlbumCover({
+      albumId: 'al1',
+      api: {
+        refreshAlbumDetails: async function() {
+          return { id: 'al1', image: originalImg, tracks: [] }
+        }
+      },
+      cacheStore: {
+        invalidateCoverArtCache: async function() {
+          invalidated = true
+        }
+      },
+      playerStore: playerStore,
+      fetchFn: async function() {
+        return { ok: false, status: 503 }
+      }
+    })
+  })
+
+  assert.equal(invalidated, false)
+  assert.equal(playerStore.track.image, originalImg)
 })
