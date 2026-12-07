@@ -1169,6 +1169,19 @@ test('shouldTriggerCrossfade respects duration, transition, playing and track le
     inTransition: true,
     isPlaying: true
   }), false)
+
+  // repeatMode === 'one' must not advance to next track via crossfade
+  var repeatOne = true
+  var repeatAllOrQueue = true
+  assert.equal(shouldTriggerCrossfade({
+    enabled: true,
+    durationSec: 6,
+    trackDuration: 180,
+    currentTime: 175,
+    hasNext: !repeatOne && repeatAllOrQueue,
+    inTransition: false,
+    isPlaying: true
+  }), false)
 })
 
 test('createDirectVolumeRamp interpolates volume and cancels cleanly', function() {

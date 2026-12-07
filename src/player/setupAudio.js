@@ -647,7 +647,7 @@ export async function setupAudio(playerStore, mainStore) {
       durationSec: playerStore.crossfadeDuration,
       trackDuration: duration,
       currentTime: time,
-      hasNext: playerStore.hasNext || playerStore.repeat,
+      hasNext: playerStore.repeatMode !== 'one' && (playerStore.hasNext || playerStore.repeat),
       inTransition: playerStore.inTransition,
       isPlaying: playerStore.isPlaying
     })) {
