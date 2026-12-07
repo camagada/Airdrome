@@ -10,7 +10,9 @@ import {
   diffAlbumsForSync,
   sortAndSliceAlbumsLocal,
   aggregateArtistsByGenre,
-  searchCatalogLocal
+  searchCatalogLocal,
+  shouldRunAutoSync,
+  DEFAULT_AUTO_SYNC_INTERVAL_MS
 } from '../src/shared/catalogHelpers.js'
 import { computeVirtualRange } from '../src/shared/useVirtualWindow.js'
 import { parseEnvFile } from '../scripts/sync-catalog.mjs'
@@ -186,4 +188,29 @@ test('parseEnvFile parses comments, quotes and values with equals', function() {
   assert.equal(parsed.SUBSONIC_URL, 'http://127.0.0.1:4533')
   assert.equal(parsed.SUBSONIC_USER, 'admin')
   assert.equal(parsed.SUBSONIC_PASSWORD, 'pass=with=equals')
+})
+
+test('shouldRunAutoSync respects 24h cooldown and handles missing timestamps', function() {
+  var now = 1_700_000_000_000
+
+  assert.equal(shouldRunAutoSync(null, now), true)
+  assert.equal(shouldRunAutoSync(undefined, now), true)
+  assert.equal(shouldRunAutoSync(0, now), true)
+  assert.equal(shouldRunAutoSync(NaN, now), true)
+
+  // 1 hour ago -> skip auto sync
+  assert.equal(shouldRunAutoSync(now - 60 * 60 * 1000, now), false)
+
+  // 23h59m ago -> skip auto sync
+  assert.equal(shouldRunAutoSync(now - (DEFAULT_AUTO_SYNC_INTERVAL_MS - 60_000), now), false)
+
+  // Exactly 24h ago -> run auto sync
+  assert.equal(shouldRunAutoSync(now - DEFAULT_AUTO_SYNC_INTERVAL_MS, now), true)
+
+  // Over 24h ago -> run auto sync
+  assert.equal(shouldRunAutoSync(now - DEFAULT_AUTO_SYNC_INTERVAL_MS - 1, now), true)
+
+  // Custom interval
+  assert.equal(shouldRunAutoSync(now - 5000, now, 10000), false)
+  assert.equal(shouldRunAutoSync(now - 10000, now, 10000), true)
 })

@@ -217,7 +217,9 @@
         } catch (error) {
           console.error('Failed to load genre batch:', error)
         } finally {
-          loadingMore.value = false
+          if (generation === loadGeneration) {
+            loadingMore.value = false
+          }
         }
       }
 

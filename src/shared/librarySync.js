@@ -20,7 +20,8 @@ import {
   buildCompactAlbum,
   buildCompactTrack,
   buildCompactGenre,
-  diffAlbumsForSync
+  diffAlbumsForSync,
+  shouldRunAutoSync
 } from '@/shared/catalogHelpers'
 
 var SYNC_CONCURRENCY = 2
@@ -130,6 +131,7 @@ export var useLibrarySyncStore = defineStore('librarySync', {
         var catalogRes = await window.fetch('/catalog/catalog.json', { cache: 'no-cache' })
 
         if (!catalogRes.ok) {
+          this.status = this.ready ? 'ready' : 'idle'
           return false
         }
 
@@ -155,6 +157,9 @@ export var useLibrarySyncStore = defineStore('librarySync', {
         return true
       } catch (err) {
         console.info('[librarySync] Prebuilt snapshot unavailable or skipped')
+        if (this.status === 'importing') {
+          this.status = this.ready ? 'ready' : 'idle'
+        }
         return false
       }
     },
@@ -316,15 +321,21 @@ export var useLibrarySyncStore = defineStore('librarySync', {
 
     /**
      * Start background catalog initialization: import prebuilt snapshot if newer,
-     * then run incremental sync for recent deltas.
+     * then run incremental sync for recent deltas (respecting 24h cooldown unless forced).
      *
      * @param {Object} api
+     * @param {{ force?: boolean }} [options]
      * @returns {Promise<void>}
      */
-    startBackgroundSync: async function(api) {
+    startBackgroundSync: async function(api, options) {
+      var force = !!(options && options.force)
+
       await this.init()
-      await this.tryImportPrebuiltSnapshot(false)
-      await this.syncIncremental(api)
+      await this.tryImportPrebuiltSnapshot(force)
+
+      if (force || shouldRunAutoSync(this.lastSyncAt, Date.now())) {
+        await this.syncIncremental(api)
+      }
     }
   }
 })

@@ -565,8 +565,7 @@
       })
 
       async function resyncCatalog() {
-        await librarySync.tryImportPrebuiltSnapshot(true)
-        await librarySync.syncIncremental(api)
+        await librarySync.startBackgroundSync(api, { force: true })
         api.clearArtistsCache()
       }
 

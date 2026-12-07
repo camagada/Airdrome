@@ -430,3 +430,32 @@ export function searchCatalogLocal(catalog, query, type, size, offset) {
     tracks: matchedTracks.slice(offset, offset + size)
   }
 }
+
+export var DEFAULT_AUTO_SYNC_INTERVAL_MS = 24 * 60 * 60 * 1000
+
+/**
+ * Determine whether automatic background incremental sync should run based on
+ * the last sync timestamp and the cooldown interval (default 24h).
+ *
+ * @param {number|null|undefined} lastSyncAt
+ * @param {number} [now]
+ * @param {number} [intervalMs]
+ * @returns {boolean}
+ */
+export function shouldRunAutoSync(lastSyncAt, now, intervalMs) {
+  if (now === undefined) {
+    now = Date.now()
+  }
+
+  if (intervalMs === undefined) {
+    intervalMs = DEFAULT_AUTO_SYNC_INTERVAL_MS
+  }
+
+  var ts = Number(lastSyncAt)
+
+  if (!lastSyncAt || !Number.isFinite(ts) || ts <= 0) {
+    return true
+  }
+
+  return (now - ts) >= intervalMs
+}
