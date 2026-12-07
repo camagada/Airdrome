@@ -55,20 +55,24 @@
     min-height: 100vh;
   }
 
+  @media (min-width: 768px) {
+    .sidebar-container {
+      border-right: 1px solid var(--theme-border);
+    }
+  }
+
   .sidebar-container .sidebar-fixed {
-    padding-bottom: 150px;
+    padding-bottom: 16px;
     width: 190px;
     position: sticky;
     top: 46px;
-    max-height: calc(100vh - 46px);
+    max-height: calc(100vh - 136px);
     overflow-y: auto;
     overscroll-behavior: contain;
     scrollbar-width: thin;
     scrollbar-color: rgba(255, 255, 255, 0.25) transparent;
     z-index: 500;
     background: var(--theme-elevation-0);
-    border-right: 1px solid var(--theme-border);
-    min-height: calc(100vh - var(--mobile-nav-height));
   }
 
   .sidebar-container .sidebar-fixed::-webkit-scrollbar {
