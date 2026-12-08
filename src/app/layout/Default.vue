@@ -52,7 +52,7 @@
   }
   @media (max-width: 767px) {
     main {
-      margin-bottom: 140px; /* Player + MobileNav */
+      margin-bottom: calc(180px + env(safe-area-inset-bottom, 0px)); /* Player + MobileNav */
     }
   }
 </style>

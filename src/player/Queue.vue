@@ -113,15 +113,6 @@
             </svg>
           </button>
         </div>
-
-        <div class="carousel-caption">
-          <div class="carousel-caption-title">
-            {{ carouselCaptionTitle }}
-          </div>
-          <div class="carousel-caption-sub">
-            {{ carouselCaptionSub }}
-          </div>
-        </div>
       </section>
 
       <TrackList
@@ -294,44 +285,6 @@
 
       onBeforeUnmount(function () {
         isPageVisible.value = false
-      })
-
-      var carouselCaptionTitle = computed(function () {
-        var t = currentQueueTrack.value
-
-        if (!t) {
-          return ''
-        }
-
-        if (t.album) {
-          return t.title + ' — ' + t.album
-        }
-
-        return t.title || ''
-      })
-
-      var carouselCaptionSub = computed(function () {
-        var t = currentQueueTrack.value
-
-        if (!t) {
-          return ''
-        }
-
-        var artist = ''
-
-        if (t.artists && t.artists.length) {
-          artist = t.artists.map(function (a) {
-            return a.name
-          }).filter(Boolean).join(', ')
-        }
-
-        var pos = 'Track #' + (queueIndex.value + 1) + ' of ' + allTracks.value.length
-
-        if (artist) {
-          return artist + ' • ' + pos
-        }
-
-        return pos
       })
 
       function prevCover() {
@@ -533,8 +486,6 @@
         canGoNext: canGoNext,
         isAuroraPlaying: isAuroraPlaying,
         auroraVars: auroraVars,
-        carouselCaptionTitle: carouselCaptionTitle,
-        carouselCaptionSub: carouselCaptionSub,
         fallbackImage: fallbackImage,
         prevCover: prevCover,
         nextCover: nextCover,
@@ -752,32 +703,6 @@
     border-radius: 999px;
     border: 1px solid rgba(74, 222, 128, 0.4);
     letter-spacing: 0.03em;
-  }
-
-  .carousel-caption {
-    text-align: center;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    max-width: 100%;
-    padding: 0 12px;
-  }
-
-  .carousel-caption-title {
-    font-size: 15px;
-    font-weight: 600;
-    color: var(--theme-text);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .carousel-caption-sub {
-    font-size: 13px;
-    color: var(--theme-text-muted);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
 
   @media (max-width: 768px) {

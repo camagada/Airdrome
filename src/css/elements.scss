@@ -6,6 +6,15 @@ html, body, * {
   -webkit-user-select: text;
   /* No blinking editing caret outside real inputs. */
   caret-color: transparent;
+  touch-action: manipulation;
+}
+
+@media (max-width: 768px) {
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
 }
 
 input, textarea, [contenteditable="true"] {
