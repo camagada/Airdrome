@@ -573,34 +573,25 @@
   }
 
   .playing-page.is-aurora-playing .stage-ambient {
-    opacity: calc(0.75 * var(--fx-opacity, 0.85));
+    opacity: calc(0.75 * var(--fx-opacity, 0.45));
     background:
-      radial-gradient(ellipse 68% 44% at 50% 18%, var(--c1), transparent 76%),
-      radial-gradient(ellipse 62% 48% at 72% 48%, var(--c2), transparent 78%),
-      radial-gradient(ellipse 58% 46% at 24% 64%, var(--c3), transparent 80%),
-      linear-gradient(
-        to bottom,
-        color-mix(in srgb, var(--c1) 34%, transparent) 0%,
-        color-mix(in srgb, var(--c2) 22%, transparent) 42%,
-        color-mix(in srgb, var(--c3) 12%, transparent) 74%,
-        color-mix(in srgb, var(--c1) 5%, transparent) 100%
-      );
-    filter: blur(44px);
-    -webkit-mask-image: linear-gradient(
-      to bottom,
-      rgba(0, 0, 0, 1) 0%,
-      rgba(0, 0, 0, 0.72) 48%,
-      rgba(0, 0, 0, 0.38) 80%,
-      rgba(0, 0, 0, 0.16) 100%
+      radial-gradient(ellipse 58% 42% at 50% 20%, var(--c1), transparent 76%),
+      radial-gradient(ellipse 52% 46% at 62% 44%, var(--c2), transparent 78%),
+      radial-gradient(ellipse 50% 46% at 38% 52%, var(--c3), transparent 80%);
+    filter: blur(48px);
+    -webkit-mask-image: radial-gradient(
+      ellipse 82% 88% at 50% 34%,
+      rgba(0, 0, 0, 1) 16%,
+      rgba(0, 0, 0, 0.52) 56%,
+      rgba(0, 0, 0, 0) 94%
     );
-    mask-image: linear-gradient(
-      to bottom,
-      rgba(0, 0, 0, 1) 0%,
-      rgba(0, 0, 0, 0.72) 48%,
-      rgba(0, 0, 0, 0.38) 80%,
-      rgba(0, 0, 0, 0.16) 100%
+    mask-image: radial-gradient(
+      ellipse 82% 88% at 50% 34%,
+      rgba(0, 0, 0, 1) 16%,
+      rgba(0, 0, 0, 0.52) 56%,
+      rgba(0, 0, 0, 0) 94%
     );
-    animation: auroraAmbientBreath var(--fx-duration, 1.8s) ease-in-out infinite alternate;
+    animation: auroraAmbientBreath var(--fx-duration, 2.4s) ease-in-out infinite alternate;
     animation-play-state: var(--fx-play-state, running);
   }
 
