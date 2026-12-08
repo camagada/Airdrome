@@ -1547,6 +1547,74 @@ test('runPrebufferedSwitch buffers before committing, cancels superseded clicks,
   assert.deepEqual(committed, [{ label: 'idle', loadOptions: { fade: true } }])
 })
 
+test('runPrebufferedSwitch tracks isBuffering across rapid clicks and errors', async function() {
+  var currentToken = 0
+  var isBuffering = false
+  var resolvers = []
+
+  function makeOpts(opts) {
+    var o = opts || {}
+    return {
+      nextToken: function() {
+        currentToken += 1
+        return currentToken
+      },
+      isCurrentToken: function(t) {
+        return t === currentToken
+      },
+      isPlaying: true,
+      hasCurrentTrack: true,
+      targetUrl: 'https://navidrome/rest/stream?id=x',
+      prebufferFn: o.prebufferFn || function() {
+        return new Promise(function(resolve) {
+          resolvers.push(resolve)
+        })
+      },
+      getCrossfadeDuration: function() {
+        return 0
+      },
+      commitAndLoad: o.commitAndLoad || async function() {},
+      onBufferingChange: function(val, token) {
+        if (token === currentToken) {
+          isBuffering = !!val
+        }
+      }
+    }
+  }
+
+  // Rapid clicks: token 1 finishes first, but token 2 is still buffering -> isBuffering stays true
+  var p1 = runPrebufferedSwitch(makeOpts())
+  assert.equal(isBuffering, true)
+
+  var p2 = runPrebufferedSwitch(makeOpts())
+  assert.equal(isBuffering, true)
+
+  resolvers[0](null)
+  await p1
+  assert.equal(isBuffering, true)
+
+  resolvers[1]('blob:2')
+  await p2
+  assert.equal(isBuffering, false)
+
+  // Error in prebuffer or commitAndLoad still resets isBuffering to false
+  await runPrebufferedSwitch(makeOpts({
+    prebufferFn: async function() {
+      throw new Error('fail')
+    }
+  }))
+  assert.equal(isBuffering, false)
+
+  await assert.rejects(
+    runPrebufferedSwitch(makeOpts({
+      prebufferFn: async function() { return 'blob:ok' },
+      commitAndLoad: async function() { throw new Error('load fail') }
+    })),
+    /load fail/
+  )
+  assert.equal(isBuffering, false)
+})
+
 function connectRawWs(port) {
   return new Promise(function(resolve, reject) {
     var ws = new WebSocket('ws://127.0.0.1:' + port + '/ws/connect')

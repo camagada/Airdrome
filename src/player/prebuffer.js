@@ -291,6 +291,7 @@ export function resolveSwitchCrossfadeDuration(options) {
  * @param {Function} [options.cancelPrebufferFn]
  * @param {Function} options.getCrossfadeDuration - () => number
  * @param {Function} options.commitAndLoad - async (loadOptions) => void
+ * @param {Function} [options.onBufferingChange] - (isBuffering, token) => void
  * @returns {Promise<boolean>} True if committed, false if superseded.
  */
 export async function runPrebufferedSwitch(options) {
@@ -300,27 +301,40 @@ export async function runPrebufferedSwitch(options) {
     if (options.cancelPrebufferFn) {
       options.cancelPrebufferFn()
     }
+    if (options.onBufferingChange) {
+      options.onBufferingChange(false, token)
+    }
     await options.commitAndLoad({ fade: true })
     return true
   }
 
+  if (options.onBufferingChange) {
+    options.onBufferingChange(true, token)
+  }
+
   try {
-    await options.prebufferFn(options.targetUrl)
-  } catch (error) {
-    // Best-effort prebuffer: fall back to normal loadTrack on failure.
+    try {
+      await options.prebufferFn(options.targetUrl)
+    } catch (error) {
+      // Best-effort prebuffer: fall back to normal loadTrack on failure.
+    }
+
+    if (!options.isCurrentToken(token)) {
+      return false
+    }
+
+    var crossfadeSec = options.getCrossfadeDuration()
+
+    if (crossfadeSec > 0) {
+      await options.commitAndLoad({ fade: false, crossfade: crossfadeSec })
+    } else {
+      await options.commitAndLoad({ fade: true })
+    }
+
+    return true
+  } finally {
+    if (options.onBufferingChange) {
+      options.onBufferingChange(false, token)
+    }
   }
-
-  if (!options.isCurrentToken(token)) {
-    return false
-  }
-
-  var crossfadeSec = options.getCrossfadeDuration()
-
-  if (crossfadeSec > 0) {
-    await options.commitAndLoad({ fade: false, crossfade: crossfadeSec })
-  } else {
-    await options.commitAndLoad({ fade: true })
-  }
-
-  return true
 }

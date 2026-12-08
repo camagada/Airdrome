@@ -128,10 +128,12 @@
             v-longpress-tooltip
             type="button"
             class="play-btn"
+            :class="{ 'is-buffering': isBuffering }"
             :aria-label="playTitle"
             :title="playTitle"
             @click.stop="playPause"
           >
+            <span class="ring-spinner" aria-hidden="true" />
             <Icon :icon="playIcon" />
           </button>
 
@@ -466,6 +468,10 @@
 
       var isPlaying = computed(function () {
         return playerStore.activeIsPlaying
+      })
+
+      var isBuffering = computed(function () {
+        return playerStore.activeIsBuffering
       })
 
       var isRemoteControl = computed(function () {
@@ -1032,6 +1038,7 @@
         replayGainLabel: replayGainLabel,
         stereoWidthEnabled: stereoWidthEnabled,
         isFavourite: isFavourite,
+        isBuffering: isBuffering,
         playIcon: playIcon,
         favouriteIcon: favouriteIcon,
         playTitle: playTitle,
@@ -1285,10 +1292,11 @@
   }
 
   .play-btn {
+    position: relative;
     width: 44px;
     height: 44px;
     border-radius: 50%;
-    border: none;
+    border: 1.5px solid rgba(255, 255, 255, 0.16);
     background: var(--theme-elevation-2, #363636);
     color: var(--theme-text, #f5f5f5);
     cursor: pointer;
@@ -1296,8 +1304,33 @@
     align-items: center;
     justify-content: center;
     font-size: 20px;
-    transition: background 0.15s, transform 0.1s;
+    transition: background 0.15s, transform 0.1s, border-color 0.2s, box-shadow 0.2s;
     padding: 0;
+  }
+
+  .play-btn .ring-spinner {
+    position: absolute;
+    inset: -4px;
+    border-radius: 50%;
+    border: 2.5px solid transparent;
+    border-top-color: var(--bs-primary, #63c98a);
+    border-right-color: color-mix(in srgb, var(--bs-primary, #63c98a) 45%, transparent);
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .play-btn.is-buffering {
+    border-color: color-mix(in srgb, var(--bs-primary, #63c98a) 35%, transparent);
+    box-shadow: 0 0 14px color-mix(in srgb, var(--bs-primary, #63c98a) 22%, transparent);
+  }
+
+  .play-btn.is-buffering .ring-spinner {
+    opacity: 1;
+    animation: playBtnSpin 0.85s linear infinite;
+  }
+
+  @keyframes playBtnSpin {
+    to { transform: rotate(360deg); }
   }
 
   .play-btn:hover {

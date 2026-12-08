@@ -100,6 +100,11 @@ async function executePrebufferedSwitch(store, targetTrack, applyQueueFn) {
         store.inTransition = false
         throw error
       }
+    },
+    onBufferingChange: function(buffering, token) {
+      if (token === manualSwitchToken) {
+        store.isBuffering = !!buffering
+      }
     }
   })
 }
@@ -181,6 +186,9 @@ export var usePlayerStore = defineStore('player', {
 
       /** True while the audio element is actively playing. */
       isPlaying: false,
+
+      /** True while pre-buffering or waiting on network audio data. */
+      isBuffering: false,
 
       /** True once the current track has been scrobbled. */
       scrobbled: false,
@@ -270,6 +278,14 @@ export var usePlayerStore = defineStore('player', {
         return !!activeRemoteDevice.value.isPlaying
       }
       return this.isPlaying
+    },
+
+    /** Buffering flag shown in UI (local only). */
+    activeIsBuffering: function() {
+      if (activeRemoteDevice.value) {
+        return false
+      }
+      return this.isBuffering
     },
 
     /** Playback position shown in UI (remote or local). */

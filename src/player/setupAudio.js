@@ -249,6 +249,7 @@ export async function setupAudio(playerStore, mainStore) {
 
   audio.onwaiting = function() {
     playerStore.isPlaying = false
+    playerStore.isBuffering = true
     pauseTime = Date.now()
     playerStore.setMediaSessionPosition()
     playerStore.setMediaSessionState('paused')
@@ -257,6 +258,7 @@ export async function setupAudio(playerStore, mainStore) {
 
   audio.onplaying = function() {
     playerStore.isPlaying = true
+    playerStore.isBuffering = false
     playerStore.pauseOrigin = null
     playTime = Date.now()
     playerStore.setMediaSessionPosition()
