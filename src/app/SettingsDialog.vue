@@ -199,6 +199,66 @@
             </div>
           </div>
 
+          <div class="connect-section-label">
+            Dispositivos / Connect
+          </div>
+
+          <div class="settings-row connect-row-highlight" @click.stop>
+            <div class="settings-row-text">
+              <span class="settings-row-label">Airdrome Connect</span>
+              <span class="settings-row-value">
+                Sincronizar e controlar outros dispositivos da conta
+              </span>
+            </div>
+            <div
+              class="cache-toggle ms-3"
+              :class="{ active: connectState.enabled }"
+              role="switch"
+              :aria-checked="connectState.enabled"
+              aria-label="Toggle Airdrome Connect"
+              @click.stop="toggleConnectEnabled"
+            >
+              <div class="cache-toggle-knob" />
+            </div>
+          </div>
+
+          <div class="settings-row connect-row-highlight" @click.stop>
+            <div class="settings-row-text">
+              <span class="settings-row-label">Nome deste dispositivo</span>
+              <span class="settings-row-value">
+                Exibido na lista de aparelhos online
+              </span>
+            </div>
+            <input
+              v-model="connectDeviceNameInput"
+              type="text"
+              maxlength="80"
+              class="connect-name-input"
+              aria-label="Nome deste dispositivo"
+              @change="saveConnectDeviceName"
+              @blur="saveConnectDeviceName"
+            >
+          </div>
+
+          <div class="settings-row connect-row-highlight" @click.stop>
+            <div class="settings-row-text">
+              <span class="settings-row-label">Permitir controle remoto</span>
+              <span class="settings-row-value">
+                Outros dispositivos podem pausar ou trocar faixas aqui
+              </span>
+            </div>
+            <div
+              class="cache-toggle ms-3"
+              :class="{ active: connectState.allowRemote }"
+              role="switch"
+              :aria-checked="connectState.allowRemote"
+              aria-label="Permitir controle remoto"
+              @click.stop="toggleConnectAllowRemote"
+            >
+              <div class="cache-toggle-knob" />
+            </div>
+          </div>
+
           <ul class="settings-menu">
             <TrackMenuItem @click="resyncCatalog">
               Sync catalog<Icon icon="refresh" />
@@ -246,6 +306,7 @@
   import { streamQuality, setStreamQuality } from '@/shared/streamQuality'
   import { ReplayGainMode } from '@/player/audio'
   import { usePlayerStore } from '@/player/store'
+  import { connectClient, connectState } from '@/player/connect'
 
   export default defineComponent({
     components: {
@@ -288,6 +349,29 @@
       function swatchStyle(color) {
         var selected = currentColor.value === color.value
         var border = selected ? '2px solid var(--theme-text)' : '1px solid var(--theme-border-strong)'
+
+        var connectDeviceNameInput = ref(connectState.deviceName)
+
+        watch(
+          function () {
+            return connectState.deviceName
+          },
+          function (nextName) {
+            connectDeviceNameInput.value = nextName
+          }
+        )
+
+        function toggleConnectEnabled() {
+          connectClient.setEnabled(!connectState.enabled)
+        }
+
+        function toggleConnectAllowRemote() {
+          connectClient.setAllowRemote(!connectState.allowRemote)
+        }
+
+        function saveConnectDeviceName() {
+          connectClient.setDeviceName(connectDeviceNameInput.value)
+        }
 
         return {
           backgroundColor: color.value,
@@ -659,6 +743,29 @@
         }
       }
 
+      var connectDeviceNameInput = ref(connectState.deviceName)
+
+      watch(
+        function () {
+          return connectState.deviceName
+        },
+        function (nextName) {
+          connectDeviceNameInput.value = nextName
+        }
+      )
+
+      function toggleConnectEnabled() {
+        connectClient.setEnabled(!connectState.enabled)
+      }
+
+      function toggleConnectAllowRemote() {
+        connectClient.setAllowRemote(!connectState.allowRemote)
+      }
+
+      function saveConnectDeviceName() {
+        connectClient.setDeviceName(connectDeviceNameInput.value)
+      }
+
       return {
         colors: colors,
         setTheme: setTheme,
@@ -692,6 +799,11 @@
         resyncCatalog: resyncCatalog,
         artistImagesEnabled: artistImagesEnabled,
         toggleArtistImages: toggleArtistImages,
+        connectState: connectState,
+        connectDeviceNameInput: connectDeviceNameInput,
+        toggleConnectEnabled: toggleConnectEnabled,
+        toggleConnectAllowRemote: toggleConnectAllowRemote,
+        saveConnectDeviceName: saveConnectDeviceName,
       }
     },
   })
@@ -1071,5 +1183,29 @@
     border: 2px solid #fff;
     box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
     cursor: pointer;
+  }
+
+  .connect-section-label {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--theme-text-muted);
+    margin: 12px 0 8px;
+  }
+
+  .connect-row-highlight {
+    border: 1px solid rgba(26, 163, 176, 0.45);
+    background: rgba(26, 163, 176, 0.06);
+  }
+
+  .connect-name-input {
+    background: var(--theme-elevation-0, #09090b);
+    border: 1px solid var(--theme-border-strong);
+    color: var(--theme-text);
+    padding: 6px 10px;
+    border-radius: 8px;
+    font-size: 13px;
+    width: 155px;
+    flex-shrink: 0;
   }
 </style>

@@ -11,6 +11,7 @@ import { isIosWebKit } from './audioStability'
 import { shouldTriggerCrossfade } from './crossfade'
 import { selectAudioCodec, shouldTriggerPrebuffer } from './prebuffer'
 import { claimSession, onPlaybackStopped, onUnload } from './session'
+import { connectClient } from './connect'
 
 var mediaSession = navigator.mediaSession
 var isMobile = matchMedia('(pointer: coarse)').matches && navigator.maxTouchPoints > 0
@@ -43,6 +44,37 @@ export async function setupAudio(playerStore, mainStore) {
   }
 
   setCodec()
+
+  connectClient.init(playerStore, mainStore)
+
+  watch(
+    function() {
+      return [mainStore.isLoggedIn, mainStore.username, mainStore.server]
+    },
+    function() {
+      if (mainStore.isLoggedIn) {
+        connectClient.updateAuth(mainStore.username, mainStore.server)
+      } else {
+        connectClient.updateAuth('', '')
+      }
+    },
+    { immediate: true }
+  )
+
+  watch(
+    function() {
+      return [
+        playerStore.isPlaying,
+        playerStore.trackId,
+        playerStore.volume,
+        playerStore.queueIndex
+      ]
+    },
+    function() {
+      connectClient.publishState('state')
+      connectClient.syncPeriodicTimer()
+    }
+  )
 
   // -------------------------------------------------------------------------
   // Radio extension and gapless preload

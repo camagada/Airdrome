@@ -1,5 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import net from 'node:net'
+import crypto from 'node:crypto'
 
 import {
   extractGenreKeys,
@@ -78,6 +80,16 @@ import {
   resolveSwitchCrossfadeDuration,
   runPrebufferedSwitch
 } from '../src/player/prebuffer.js'
+import {
+  createConnectRelayServer,
+  decodeWsFrames
+} from '../server/connect-relay.mjs'
+import {
+  buildAccountKey,
+  detectPlatformInfo,
+  createConnectClient,
+  connectState
+} from '../src/player/connect.js'
 import {
   setCoverOverride,
   getCoverOverride,
@@ -1536,4 +1548,274 @@ test('runPrebufferedSwitch buffers before committing, cancels superseded clicks,
   assert.equal(prebufferCalled, false)
   assert.equal(cancelledCount, 1)
   assert.deepEqual(committed, [{ label: 'idle', loadOptions: { fade: true } }])
+})
+
+function maskClientWsFrame(text) {
+  var payload = Buffer.from(text, 'utf8')
+  var mask = crypto.randomBytes(4)
+  var header
+  if (payload.length < 126) {
+    header = Buffer.alloc(2)
+    header[0] = 0x81
+    header[1] = 0x80 | payload.length
+  } else {
+    header = Buffer.alloc(4)
+    header[0] = 0x81
+    header[1] = 0x80 | 126
+    header.writeUInt16BE(payload.length, 2)
+  }
+  var masked = Buffer.alloc(payload.length)
+  for (var i = 0; i < payload.length; i += 1) {
+    masked[i] = payload[i] ^ mask[i % 4]
+  }
+  return Buffer.concat([header, mask, masked])
+}
+
+function connectRawWs(port) {
+  return new Promise(function(resolve, reject) {
+    var ws = new WebSocket('ws://127.0.0.1:' + port + '/ws/connect')
+    var messages = []
+    var waiters = []
+
+    function notify() {
+      while (waiters.length && messages.length) {
+        var w = waiters.shift()
+        w(messages.shift())
+      }
+    }
+
+    ws.onopen = function() {
+      resolve({
+        sendJson: function(obj) {
+          ws.send(JSON.stringify(obj))
+        },
+        nextJson: function() {
+          if (messages.length) {
+            return Promise.resolve(messages.shift())
+          }
+          return new Promise(function(res, rej) {
+            var timer = setTimeout(function() {
+              rej(new Error('Timeout waiting for WS JSON message'))
+            }, 2000)
+            waiters.push(function(val) {
+              clearTimeout(timer)
+              res(val)
+            })
+          })
+        },
+        close: function() {
+          ws.close()
+        }
+      })
+    }
+
+    ws.onmessage = function(event) {
+      messages.push(JSON.parse(event.data))
+      notify()
+    }
+
+    ws.onerror = reject
+  })
+}
+
+test('connect-relay isolates accounts, broadcasts devices, routes commands and cleans up on close', async function() {
+  var relay = createConnectRelayServer({ pingIntervalMs: 0 })
+  await new Promise(function(resolve) {
+    relay.listen(0, '127.0.0.1', resolve)
+  })
+  var port = relay.address().port
+
+  var c1 = await connectRawWs(port)
+  var c2 = await connectRawWs(port)
+  var cOther = await connectRawWs(port)
+
+  try {
+    c1.sendJson({
+      type: 'register',
+      accountKey: 'alice@https://music.example',
+      deviceId: 'dev-1',
+      deviceName: 'Desktop',
+      platform: 'desktop',
+      allowRemote: true,
+      isPlaying: false
+    })
+    var msg1 = await c1.nextJson()
+    assert.equal(msg1.type, 'devices')
+    assert.equal(msg1.devices.length, 1)
+    assert.equal(msg1.devices[0].deviceId, 'dev-1')
+
+    c2.sendJson({
+      type: 'register',
+      accountKey: 'alice@https://music.example',
+      deviceId: 'dev-2',
+      deviceName: 'iPhone',
+      platform: 'ios',
+      allowRemote: true,
+      isPlaying: true,
+      track: { id: 't1', title: 'Esmola' }
+    })
+    var msg1b = await c1.nextJson()
+    var msg2 = await c2.nextJson()
+    assert.equal(msg1b.devices.length, 2)
+    assert.equal(msg2.devices.length, 2)
+
+    // Different accountKey must stay isolated
+    cOther.sendJson({
+      type: 'register',
+      accountKey: 'bob@https://music.example',
+      deviceId: 'dev-bob',
+      deviceName: 'Bob Phone',
+      platform: 'ios',
+      allowRemote: true
+    })
+    var msgBob = await cOther.nextJson()
+    assert.equal(msgBob.devices.length, 1)
+    assert.equal(msgBob.devices[0].deviceId, 'dev-bob')
+
+    // Command routing within same accountKey
+    c1.sendJson({
+      type: 'command',
+      targetDeviceId: 'dev-2',
+      action: 'seek',
+      payload: { time: 42 }
+    })
+    var cmd = await c2.nextJson()
+    assert.equal(cmd.type, 'command')
+    assert.equal(cmd.fromDeviceId, 'dev-1')
+    assert.equal(cmd.action, 'seek')
+    assert.deepEqual(cmd.payload, { time: 42 })
+
+    // Disconnect c2 -> c1 receives updated devices list with only dev-1
+    c2.close()
+    var afterClose = await c1.nextJson()
+    assert.equal(afterClose.type, 'devices')
+    assert.equal(afterClose.devices.length, 1)
+    assert.equal(afterClose.devices[0].deviceId, 'dev-1')
+  } finally {
+    c1.close()
+    cOther.close()
+    if (typeof relay.closeAllConnections === 'function') {
+      relay.closeAllConnections()
+    }
+    await new Promise(function(resolve) {
+      relay.close(resolve)
+    })
+  }
+})
+
+test('connectClient handles remote commands, remote target mode and playback transfer', async function() {
+  assert.equal(buildAccountKey(' Alice ', 'https://music.example/'), 'alice@https://music.example')
+  assert.equal(buildAccountKey('', 'https://music.example'), '')
+  assert.equal(detectPlatformInfo('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0)').defaultName, 'iPhone')
+
+  var sent = []
+  var fakeWs = null
+  var storeCalls = []
+
+  var fakePlayerStore = {
+    isPlaying: false,
+    track: null,
+    currentTime: 0,
+    duration: 0,
+    volume: 1,
+    queue: [],
+    queueIndex: -1,
+    play: async function() { storeCalls.push(['play']) },
+    pause: async function() { storeCalls.push(['pause']) },
+    playPause: async function(opts) { storeCalls.push(['playPause', opts]) },
+    next: async function(_f, _d, opts) { storeCalls.push(['next', opts]) },
+    back: async function(opts) { storeCalls.push(['back', opts]) },
+    seek: function(t, opts) { storeCalls.push(['seek', t, opts]) },
+    setVolume: function(v, opts) { storeCalls.push(['setVolume', v, opts]) },
+    playTrackList: async function(tracks, idx, opts) {
+      storeCalls.push(['playTrackList', tracks, idx, opts])
+    },
+    playTrackListIndex: async function(idx, opts) {
+      storeCalls.push(['playTrackListIndex', idx, opts])
+    }
+  }
+
+  var client = createConnectClient({
+    wsUrl: 'ws://127.0.0.1:8081/ws/connect',
+    createWebSocket: function() {
+      fakeWs = {
+        readyState: 1,
+        send: function(str) {
+          sent.push(JSON.parse(str))
+        },
+        close: function() {
+          this.readyState = 3
+        }
+      }
+      return fakeWs
+    }
+  })
+
+  connectState.enabled = true
+  connectState.allowRemote = true
+  client.init(fakePlayerStore, { isLoggedIn: true, username: 'alice', server: 'https://nav.local' })
+  fakeWs.onopen()
+
+  assert.equal(sent[0].type, 'register')
+  assert.equal(sent[0].accountKey, 'alice@https://nav.local')
+
+  // Receive devices list with another device
+  client.handleMessage(JSON.stringify({
+    type: 'devices',
+    devices: [
+      {
+        deviceId: connectState.deviceId,
+        deviceName: 'Desktop',
+        platform: 'desktop',
+        allowRemote: true
+      },
+      {
+        deviceId: 'iphone-1',
+        deviceName: 'iPhone de Thiago',
+        platform: 'ios',
+        allowRemote: true,
+        isPlaying: true,
+        currentTime: 84,
+        duration: 151,
+        track: { id: 't1', title: 'Esmola', url: 'https://nav.local/stream/1' },
+        queue: [{ id: 't1', title: 'Esmola', url: 'https://nav.local/stream/1' }],
+        queueIndex: 0
+      }
+    ]
+  }))
+
+  // Remote target mode sends command
+  client.setRemoteTarget('iphone-1')
+  assert.equal(client.activeRemoteDevice.value.deviceId, 'iphone-1')
+  client.sendRemoteCommand('next')
+  var lastSent = sent[sent.length - 1]
+  assert.equal(lastSent.type, 'command')
+  assert.equal(lastSent.targetDeviceId, 'iphone-1')
+  assert.equal(lastSent.action, 'next')
+
+  // Incoming command executes locally with localOnly: true
+  client.handleMessage(JSON.stringify({
+    type: 'command',
+    fromDeviceId: 'iphone-1',
+    action: 'seek',
+    payload: { time: 30 }
+  }))
+  await new Promise(function(resolve) { setTimeout(resolve, 10) })
+  assert.deepEqual(storeCalls[0], ['seek', 30, { localOnly: true }])
+
+  // Transfer playback from iphone-1 to local
+  storeCalls = []
+  sent = []
+  var ok = await client.transferFromDevice('iphone-1')
+  assert.equal(ok, true)
+  assert.equal(connectState.remoteTargetId, null)
+  assert.equal(sent[0].type, 'command')
+  assert.equal(sent[0].action, 'pause')
+  assert.equal(sent[0].targetDeviceId, 'iphone-1')
+  assert.equal(storeCalls[0][0], 'playTrackList')
+  assert.equal(storeCalls[0][2], 0)
+  assert.deepEqual(storeCalls[0][3], { localOnly: true })
+  assert.deepEqual(storeCalls[1], ['seek', 84, { localOnly: true }])
+
+  client.disconnect()
 })

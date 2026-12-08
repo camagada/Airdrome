@@ -1,0 +1,511 @@
+// connect-relay.mjs
+//
+// Lightweight RFC 6455 WebSocket relay for Airdrome Connect.
+// Uses only built-in Node modules (node:http, node:crypto).
+
+import http from 'node:http'
+import crypto from 'node:crypto'
+import { fileURLToPath } from 'node:url'
+
+var WS_MAGIC_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
+var MAX_PAYLOAD_BYTES = 2 * 1024 * 1024 // 2 MB cap per frame
+
+/**
+ * Compute the Sec-WebSocket-Accept header value for an RFC 6455 handshake.
+ *
+ * @param {string} key
+ * @returns {string}
+ */
+export function computeWebSocketAccept(key) {
+  return crypto
+    .createHash('sha1')
+    .update(String(key || '') + WS_MAGIC_GUID)
+    .digest('base64')
+}
+
+/**
+ * Encode a payload into an unmasked server-to-client RFC 6455 frame.
+ *
+ * @param {number} opcode - 0x1 text, 0x8 close, 0x9 ping, 0xA pong.
+ * @param {Buffer|string} [data]
+ * @returns {Buffer}
+ */
+export function encodeWsFrame(opcode, data) {
+  var payload = Buffer.isBuffer(data)
+    ? data
+    : Buffer.from(data != null ? String(data) : '', 'utf8')
+  var len = payload.length
+  var header
+
+  if (len < 126) {
+    header = Buffer.alloc(2)
+    header[0] = 0x80 | (opcode & 0x0f)
+    header[1] = len
+  } else if (len < 65536) {
+    header = Buffer.alloc(4)
+    header[0] = 0x80 | (opcode & 0x0f)
+    header[1] = 126
+    header.writeUInt16BE(len, 2)
+  } else {
+    header = Buffer.alloc(10)
+    header[0] = 0x80 | (opcode & 0x0f)
+    header[1] = 127
+    header.writeBigUInt64BE(BigInt(len), 2)
+  }
+
+  return Buffer.concat([header, payload])
+}
+
+/**
+ * Decode complete RFC 6455 frames from a TCP buffer.
+ * Returns { frames, rest, error }.
+ *
+ * @param {Buffer} buffer
+ * @returns {{ frames: Array<{ fin: boolean, opcode: number, payload: Buffer }>, rest: Buffer, error: string|null }}
+ */
+export function decodeWsFrames(buffer) {
+  var frames = []
+  var offset = 0
+
+  while (offset + 2 <= buffer.length) {
+    var b0 = buffer[offset]
+    var b1 = buffer[offset + 1]
+    var fin = (b0 & 0x80) !== 0
+    var opcode = b0 & 0x0f
+    var masked = (b1 & 0x80) !== 0
+    var payloadLen = b1 & 0x7f
+    var cursor = offset + 2
+
+    if (payloadLen === 126) {
+      if (cursor + 2 > buffer.length) {
+        break
+      }
+      payloadLen = buffer.readUInt16BE(cursor)
+      cursor += 2
+    } else if (payloadLen === 127) {
+      if (cursor + 8 > buffer.length) {
+        break
+      }
+      var bigLen = buffer.readBigUInt64BE(cursor)
+      if (bigLen > BigInt(MAX_PAYLOAD_BYTES)) {
+        return { frames: frames, rest: Buffer.alloc(0), error: 'Frame too large' }
+      }
+      payloadLen = Number(bigLen)
+      cursor += 8
+    }
+
+    if (payloadLen > MAX_PAYLOAD_BYTES) {
+      return { frames: frames, rest: Buffer.alloc(0), error: 'Frame too large' }
+    }
+
+    var maskOffset = cursor
+    if (masked) {
+      cursor += 4
+    }
+
+    if (cursor + payloadLen > buffer.length) {
+      break
+    }
+
+    var payload = Buffer.allocUnsafe(payloadLen)
+    if (masked) {
+      for (var i = 0; i < payloadLen; i += 1) {
+        payload[i] = buffer[cursor + i] ^ buffer[maskOffset + (i % 4)]
+      }
+    } else {
+      buffer.copy(payload, 0, cursor, cursor + payloadLen)
+    }
+
+    frames.push({
+      fin: fin,
+      opcode: opcode,
+      payload: payload,
+    })
+
+    offset = cursor + payloadLen
+  }
+
+  return {
+    frames: frames,
+    rest: buffer.subarray(offset),
+    error: null,
+  }
+}
+
+/**
+ * Sanitize incoming device state payload before storing/broadcasting.
+ *
+ * @param {Object} msg
+ * @returns {Object}
+ */
+function sanitizeDeviceState(msg) {
+  return {
+    deviceId: String(msg.deviceId || ''),
+    deviceName: String(msg.deviceName || 'Airdrome Device').slice(0, 80),
+    platform: String(msg.platform || 'desktop').slice(0, 32),
+    allowRemote: msg.allowRemote !== false,
+    isPlaying: !!msg.isPlaying,
+    track: msg.track || null,
+    currentTime: Number.isFinite(Number(msg.currentTime)) ? Number(msg.currentTime) : 0,
+    duration: Number.isFinite(Number(msg.duration)) ? Number(msg.duration) : 0,
+    volume: Number.isFinite(Number(msg.volume)) ? Number(msg.volume) : 1,
+    queue: Array.isArray(msg.queue) ? msg.queue : [],
+    queueIndex: Number.isInteger(msg.queueIndex) ? msg.queueIndex : -1,
+    updatedAt: Number.isFinite(Number(msg.updatedAt)) ? Number(msg.updatedAt) : Date.now(),
+  }
+}
+
+/**
+ * Create an HTTP + WebSocket Connect relay server instance.
+ *
+ * @param {Object} [options]
+ * @param {number} [options.pingIntervalMs]
+ * @returns {http.Server}
+ */
+export function createConnectRelayServer(options) {
+  var opts = options || {}
+  var pingIntervalMs = opts.pingIntervalMs != null ? opts.pingIntervalMs : 25000
+
+  /** @type {Map<string, Map<string, Object>>} */
+  var accounts = new Map()
+
+  /** @type {Set<Object>} */
+  var allClients = new Set()
+
+  function sendJson(client, data) {
+    if (!client || client.closed || !client.socket || client.socket.destroyed) {
+      return
+    }
+
+    try {
+      client.socket.write(encodeWsFrame(0x1, JSON.stringify(data)))
+    } catch (error) {
+      // Ignore write errors; close handler cleans up.
+    }
+  }
+
+  function broadcastDevices(accountKey) {
+    if (!accountKey) {
+      return
+    }
+
+    var bucket = accounts.get(accountKey)
+    if (!bucket || bucket.size === 0) {
+      return
+    }
+
+    var list = []
+    bucket.forEach(function (entry) {
+      if (entry.state) {
+        list.push(entry.state)
+      }
+    })
+
+    var payload = {
+      type: 'devices',
+      devices: list,
+    }
+
+    bucket.forEach(function (entry) {
+      sendJson(entry, payload)
+    })
+  }
+
+  function removeClient(client) {
+    if (!client || client.closed) {
+      return
+    }
+
+    client.closed = true
+    allClients.delete(client)
+
+    if (client.accountKey && client.deviceId) {
+      var bucket = accounts.get(client.accountKey)
+      if (bucket && bucket.get(client.deviceId) === client) {
+        bucket.delete(client.deviceId)
+        if (bucket.size === 0) {
+          accounts.delete(client.accountKey)
+        } else {
+          broadcastDevices(client.accountKey)
+        }
+      }
+    }
+  }
+
+  function handleMessage(client, text) {
+    var msg
+    try {
+      msg = JSON.parse(text)
+    } catch (error) {
+      return
+    }
+
+    if (!msg || typeof msg !== 'object') {
+      return
+    }
+
+    if (msg.type === 'register' || msg.type === 'state') {
+      var accountKey = String(msg.accountKey || client.accountKey || '').trim()
+      var deviceId = String(msg.deviceId || client.deviceId || '').trim()
+
+      if (!accountKey || !deviceId) {
+        return
+      }
+
+      // If client switched account/device, detach previous registration cleanly.
+      if (
+        (client.accountKey && client.accountKey !== accountKey) ||
+        (client.deviceId && client.deviceId !== deviceId)
+      ) {
+        var oldBucket = accounts.get(client.accountKey)
+        if (oldBucket && oldBucket.get(client.deviceId) === client) {
+          oldBucket.delete(client.deviceId)
+          if (oldBucket.size === 0) {
+            accounts.delete(client.accountKey)
+          } else {
+            broadcastDevices(client.accountKey)
+          }
+        }
+      }
+
+      client.accountKey = accountKey
+      client.deviceId = deviceId
+      client.state = sanitizeDeviceState({
+        deviceId: deviceId,
+        deviceName: msg.deviceName,
+        platform: msg.platform,
+        allowRemote: msg.allowRemote,
+        isPlaying: msg.isPlaying,
+        track: msg.track,
+        currentTime: msg.currentTime,
+        duration: msg.duration,
+        volume: msg.volume,
+        queue: msg.queue,
+        queueIndex: msg.queueIndex,
+        updatedAt: msg.updatedAt,
+      })
+
+      var bucket = accounts.get(accountKey)
+      if (!bucket) {
+        bucket = new Map()
+        accounts.set(accountKey, bucket)
+      }
+
+      var previous = bucket.get(deviceId)
+      if (previous && previous !== client) {
+        previous.accountKey = null
+        previous.deviceId = null
+        try {
+          previous.socket.end(encodeWsFrame(0x8, Buffer.alloc(0)))
+        } catch (error) {
+          previous.socket.destroy()
+        }
+      }
+
+      bucket.set(deviceId, client)
+      broadcastDevices(accountKey)
+      return
+    }
+
+    if (msg.type === 'command') {
+      if (!client.accountKey || !client.deviceId) {
+        return
+      }
+
+      var targetDeviceId = String(msg.targetDeviceId || '').trim()
+      if (!targetDeviceId) {
+        return
+      }
+
+      var accountBucket = accounts.get(client.accountKey)
+      if (!accountBucket) {
+        return
+      }
+
+      var target = accountBucket.get(targetDeviceId)
+      if (!target || target.closed) {
+        return
+      }
+
+      if (target.state && target.state.allowRemote === false) {
+        return
+      }
+
+      sendJson(target, {
+        type: 'command',
+        fromDeviceId: client.deviceId,
+        action: String(msg.action || ''),
+        payload: msg.payload != null ? msg.payload : null,
+      })
+    }
+  }
+
+  var server = http.createServer(function (req, res) {
+    if (req.url === '/health' || req.url === '/ws/connect/health') {
+      var deviceCount = 0
+      accounts.forEach(function (bucket) {
+        deviceCount += bucket.size
+      })
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({
+        ok: true,
+        accounts: accounts.size,
+        devices: deviceCount,
+      }))
+      return
+    }
+
+    res.writeHead(426, { 'Content-Type': 'text/plain' })
+    res.end('WebSocket upgrade required')
+  })
+
+  server.on('upgrade', function (req, socket) {
+    var upgradeHeader = String(req.headers.upgrade || '').toLowerCase()
+    var wsKey = req.headers['sec-websocket-key']
+
+    if (upgradeHeader !== 'websocket' || !wsKey) {
+      socket.write('HTTP/1.1 400 Bad Request\r\n\r\n')
+      socket.destroy()
+      return
+    }
+
+    var accept = computeWebSocketAccept(wsKey)
+    socket.write(
+      'HTTP/1.1 101 Switching Protocols\r\n' +
+      'Upgrade: websocket\r\n' +
+      'Connection: Upgrade\r\n' +
+      'Sec-WebSocket-Accept: ' + accept + '\r\n' +
+      '\r\n'
+    )
+
+    var client = {
+      socket: socket,
+      accountKey: null,
+      deviceId: null,
+      state: null,
+      buffer: Buffer.alloc(0),
+      fragments: [],
+      alive: true,
+      closed: false,
+    }
+
+    allClients.add(client)
+
+    socket.on('data', function (chunk) {
+      client.alive = true
+      client.buffer = Buffer.concat([client.buffer, chunk])
+
+      var decoded = decodeWsFrames(client.buffer)
+      client.buffer = decoded.rest
+
+      if (decoded.error) {
+        try {
+          socket.end(encodeWsFrame(0x8, Buffer.alloc(0)))
+        } catch (error) {
+          socket.destroy()
+        }
+        removeClient(client)
+        return
+      }
+
+      for (var i = 0; i < decoded.frames.length; i += 1) {
+        var frame = decoded.frames[i]
+
+        if (frame.opcode === 0x8) {
+          try {
+            socket.end(encodeWsFrame(0x8, Buffer.alloc(0)))
+          } catch (error) {
+            socket.destroy()
+          }
+          removeClient(client)
+          return
+        }
+
+        if (frame.opcode === 0x9) {
+          if (!socket.destroyed) {
+            socket.write(encodeWsFrame(0xA, frame.payload))
+          }
+          continue
+        }
+
+        if (frame.opcode === 0xA) {
+          client.alive = true
+          continue
+        }
+
+        if (frame.opcode === 0x1 || frame.opcode === 0x0) {
+          client.fragments.push(frame.payload)
+          if (frame.fin) {
+            var fullText = Buffer.concat(client.fragments).toString('utf8')
+            client.fragments = []
+            handleMessage(client, fullText)
+          }
+        }
+      }
+    })
+
+    socket.on('close', function () {
+      removeClient(client)
+    })
+
+    socket.on('error', function () {
+      removeClient(client)
+    })
+  })
+
+  var pingTimer = null
+  if (pingIntervalMs > 0) {
+    pingTimer = setInterval(function () {
+      allClients.forEach(function (client) {
+        if (!client.alive) {
+          removeClient(client)
+          client.socket.destroy()
+          return
+        }
+
+        client.alive = false
+        if (!client.socket.destroyed) {
+          try {
+            client.socket.write(encodeWsFrame(0x9, Buffer.alloc(0)))
+          } catch (error) {
+            removeClient(client)
+            client.socket.destroy()
+          }
+        }
+      })
+    }, pingIntervalMs)
+
+    if (typeof pingTimer.unref === 'function') {
+      pingTimer.unref()
+    }
+  }
+
+  server.on('close', function () {
+    if (pingTimer) {
+      clearInterval(pingTimer)
+      pingTimer = null
+    }
+    allClients.forEach(function (client) {
+      client.closed = true
+      if (client.socket && !client.socket.destroyed) {
+        client.socket.destroy()
+      }
+    })
+    allClients.clear()
+    accounts.clear()
+  })
+
+  return server
+}
+
+// Start standalone server when executed directly.
+var isMain = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]
+if (isMain) {
+  var host = process.env.HOST || '127.0.0.1'
+  var port = Number(process.env.PORT || 8081)
+  var relay = createConnectRelayServer()
+
+  relay.listen(port, host, function () {
+    console.info('[connect-relay] listening on ws://' + host + ':' + port + '/ws/connect')
+  })
+}

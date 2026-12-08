@@ -27,6 +27,7 @@ import {
   resolveSwitchCrossfadeDuration,
   runPrebufferedSwitch
 } from './prebuffer'
+import { connectClient, activeRemoteDevice } from './connect'
 
 // ---------------------------------------------------------------------------
 // Clean up keys that are no longer used
@@ -250,6 +251,53 @@ export var usePlayerStore = defineStore('player', {
       return null
     },
 
+    /** Whether player controls are targeting a remote Connect device. */
+    isRemoteControl: function() {
+      return !!activeRemoteDevice.value
+    },
+
+    /** Track shown in UI (remote device track when controlling remotely, else local). */
+    activeTrack: function() {
+      if (activeRemoteDevice.value) {
+        return activeRemoteDevice.value.track
+      }
+      return this.track
+    },
+
+    /** Playing flag shown in UI (remote or local). */
+    activeIsPlaying: function() {
+      if (activeRemoteDevice.value) {
+        return !!activeRemoteDevice.value.isPlaying
+      }
+      return this.isPlaying
+    },
+
+    /** Playback position shown in UI (remote or local). */
+    activeCurrentTime: function() {
+      if (activeRemoteDevice.value) {
+        return Number(activeRemoteDevice.value.currentTime) || 0
+      }
+      return this.currentTime
+    },
+
+    /** Track duration shown in UI (remote or local). */
+    activeDuration: function() {
+      if (activeRemoteDevice.value) {
+        return Number(activeRemoteDevice.value.duration) || 0
+      }
+      return this.duration
+    },
+
+    /** Volume shown in UI (remote or local). */
+    activeVolume: function() {
+      if (activeRemoteDevice.value) {
+        return activeRemoteDevice.value.volume != null
+          ? Number(activeRemoteDevice.value.volume)
+          : 1
+      }
+      return this.volume
+    },
+
     /** Current playback position clamped to [0, duration]. */
     progress: function() {
       if (this.duration > 0) {
@@ -381,7 +429,12 @@ export var usePlayerStore = defineStore('player', {
      * @param {number} index
      * @returns {Promise<void>}
      */
-    playTrackListIndex: async function(index) {
+    playTrackListIndex: async function(index, options) {
+      if (!(options && options.localOnly) && activeRemoteDevice.value) {
+        connectClient.sendRemoteCommand('playTrackListIndex', { index: index })
+        return
+      }
+
       var self = this
       var targetTrack = this.queue && this.queue[index] ? this.queue[index] : null
 
@@ -395,9 +448,15 @@ export var usePlayerStore = defineStore('player', {
      *
      * @param {Track[]} tracks
      * @param {number} [index]
+     * @param {Object} [options]
      * @returns {Promise<void>}
      */
-    playTrackList: async function(tracks, index) {
+    playTrackList: async function(tracks, index, options) {
+      if (!(options && options.localOnly) && activeRemoteDevice.value) {
+        connectClient.sendRemoteCommand('playTrackList', { tracks: tracks, index: index })
+        return
+      }
+
       var self = this
       var list = tracks
 
@@ -453,7 +512,12 @@ export var usePlayerStore = defineStore('player', {
     },
 
     /** Toggle between play and pause. */
-    playPause: async function() {
+    playPause: async function(options) {
+      if (!(options && options.localOnly) && activeRemoteDevice.value) {
+        connectClient.sendRemoteCommand('togglePlay')
+        return
+      }
+
       if (this.isPlaying) {
         await this.pause()
         return
@@ -462,13 +526,25 @@ export var usePlayerStore = defineStore('player', {
       await this.play()
     },
 
+    /** Alias for playPause. */
+    togglePlay: async function(options) {
+      return await this.playPause(options)
+    },
+
     /**
      * Advance to the next track.
      *
      * @param {boolean} [fade]
+     * @param {number} [crossfadeDuration]
+     * @param {Object} [options]
      * @returns {Promise<void>}
      */
-    next: async function(fade, crossfadeDuration) {
+    next: async function(fade, crossfadeDuration, options) {
+      if (!(options && options.localOnly) && activeRemoteDevice.value) {
+        connectClient.sendRemoteCommand('next')
+        return
+      }
+
       var useFade = fade !== false
 
       if (this.hasNext || this.repeat) {
@@ -500,9 +576,14 @@ export var usePlayerStore = defineStore('player', {
      *
      * @returns {Promise<void>}
      */
-    back: async function() {
+    back: async function(options) {
+      if (!(options && options.localOnly) && activeRemoteDevice.value) {
+        connectClient.sendRemoteCommand('prev')
+        return
+      }
+
       if (this.currentTime > 3) {
-        return this.seek(0)
+        return this.seek(0, options)
       }
 
       this.inTransition = true
@@ -526,7 +607,12 @@ export var usePlayerStore = defineStore('player', {
      * @param {number} position
      * @returns {Promise<void>}
      */
-    seek: async function(position) {
+    seek: async function(position, options) {
+      if (!(options && options.localOnly) && activeRemoteDevice.value) {
+        connectClient.sendRemoteCommand('seek', { time: position })
+        return
+      }
+
       await audio.seek(position)
       await sleep(200)
       this.setMediaSessionPosition()
@@ -856,7 +942,12 @@ export var usePlayerStore = defineStore('player', {
      * @param {number} volume
      * @returns {void}
      */
-    setVolume: function(volume) {
+    setVolume: function(volume, options) {
+      if (!(options && options.localOnly) && activeRemoteDevice.value) {
+        connectClient.sendRemoteCommand('setVolume', { volume: volume })
+        return
+      }
+
       audio.setVolume(volume)
       this.volume = volume
       localStorage.setItem('player.volume', String(volume))

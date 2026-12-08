@@ -1,0 +1,16 @@
+[Unit]
+Description=Airdrome Connect WebSocket Relay
+After=network.target
+
+[Service]
+Type=simple
+User=toor
+WorkingDirectory=/home/toor/airdrome
+ExecStart=/usr/bin/node /home/toor/airdrome/server/connect-relay.mjs
+Restart=always
+RestartSec=3
+Environment=HOST=127.0.0.1
+Environment=PORT=8081
+
+[Install]
+WantedBy=multi-user.target

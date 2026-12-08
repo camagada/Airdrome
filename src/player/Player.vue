@@ -2,7 +2,7 @@
 <template>
   <div
     class="player"
-    :class="{ visible: track }"
+    :class="{ visible: track || isRemoteControl }"
   >
     <div
       class="player-shape"
@@ -17,6 +17,21 @@
       @touchcancel="onInfoTouchEnd"
       @click.capture="onInfoClickCapture"
     >
+      <div
+        v-if="remoteDevice"
+        class="connect-remote-banner"
+        @click.stop
+      >
+        <span>Controlando: {{ remoteDevice.deviceName }}</span>
+        <button
+          type="button"
+          class="connect-banner-btn"
+          @click.stop="switchToLocal"
+        >
+          Voltar p/ local
+        </button>
+      </div>
+
       <!-- Thin interactive progress bar at the top of the player -->
       <div
         ref="progressBarEl"
@@ -201,7 +216,7 @@
                 min="0"
                 max="1"
                 step="0.01"
-                :value="playerStore.volume"
+                :value="activeVolume"
                 aria-label="Volume slider"
                 class="volume-range"
                 @input="onVolumeInput"
@@ -209,6 +224,26 @@
               <span class="volume-value">{{ volumePercent }}%</span>
             </div>
           </div>
+
+          <button
+            v-if="connectState.enabled"
+            v-longpress-tooltip
+            type="button"
+            class="circle-btn connect-devices-btn"
+            :class="{
+              'connect-active': !!remoteDevice,
+              'has-other-devices': otherDevices.length > 0
+            }"
+            aria-label="Dispositivos"
+            title="Dispositivos"
+            @click.stop="openConnectPicker"
+          >
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="4" y="2" width="16" height="20" rx="2" />
+              <circle cx="12" cy="14" r="4" />
+              <line x1="12" y1="6" x2="12.01" y2="6" />
+            </svg>
+          </button>
 
           <div class="more-wrap">
             <OverflowMenu direction="up" class="player-overflow-btn">
@@ -257,6 +292,119 @@
     </div>
 
     <Teleport to="body">
+      <div
+        v-if="connectPickerOpen"
+        class="connect-modal-overlay"
+        @click="connectPickerOpen = false"
+      />
+      <div
+        v-if="connectPickerOpen"
+        class="connect-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Dispositivos"
+        @click.stop
+      >
+        <div class="connect-modal-header">
+          <span class="connect-modal-title">Dispositivos</span>
+          <span
+            class="connect-mode-badge"
+            :class="{ green: !!remoteDevice }"
+          >
+            {{ remoteDevice ? 'Modo: Controle Remoto' : 'Modo: Local' }}
+          </span>
+        </div>
+
+        <div class="connect-modal-body">
+          <div
+            class="connect-device-card"
+            :class="{ active: !remoteDevice }"
+          >
+            <div class="connect-device-top">
+              <div class="connect-device-meta">
+                <div class="connect-device-icon">
+                  {{ connectState.platform === 'ios' || connectState.platform === 'android' ? '📱' : '💻' }}
+                </div>
+                <div class="connect-device-text">
+                  <div class="connect-device-name">
+                    {{ connectState.deviceName }} (Este dispositivo)
+                  </div>
+                  <div class="connect-device-sub">
+                    {{ localDeviceSubtitle }}
+                  </div>
+                </div>
+              </div>
+              <span v-if="!remoteDevice" class="connect-mode-badge green">Ativo</span>
+            </div>
+            <div v-if="remoteDevice" class="connect-device-actions">
+              <button
+                type="button"
+                class="connect-btn primary"
+                @click="switchToLocal"
+              >
+                Tocar neste dispositivo
+              </button>
+            </div>
+          </div>
+
+          <div
+            v-if="!otherDevices.length"
+            class="connect-empty"
+          >
+            {{ connectState.connected ? 'Nenhum outro dispositivo online nesta conta.' : 'Conectando ao Airdrome Connect...' }}
+          </div>
+
+          <div
+            v-for="device in otherDevices"
+            :key="device.deviceId"
+            class="connect-device-card"
+            :class="{ active: remoteDevice && remoteDevice.deviceId === device.deviceId }"
+          >
+            <div class="connect-device-top">
+              <div class="connect-device-meta">
+                <div class="connect-device-icon">
+                  {{ device.platform === 'ios' || device.platform === 'android' ? '📱' : '💻' }}
+                </div>
+                <div class="connect-device-text">
+                  <div class="connect-device-name">
+                    {{ device.deviceName }}
+                  </div>
+                  <div class="connect-device-sub">
+                    {{ formatDeviceSubtitle(device) }}
+                  </div>
+                </div>
+              </div>
+              <span
+                class="connect-mode-badge"
+                :class="{ green: remoteDevice && remoteDevice.deviceId === device.deviceId }"
+              >
+                {{ remoteDevice && remoteDevice.deviceId === device.deviceId ? 'Ativo' : 'Online' }}
+              </span>
+            </div>
+            <div class="connect-device-actions">
+              <button
+                type="button"
+                class="connect-btn green"
+                :disabled="device.allowRemote === false"
+                @click="controlDevice(device.deviceId)"
+              >
+                Controlar
+              </button>
+              <button
+                v-if="device.track || (device.queue && device.queue.length)"
+                type="button"
+                class="connect-btn"
+                @click="transferHere(device.deviceId)"
+              >
+                Trazer música para cá
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </Teleport>
+
+    <Teleport to="body">
       <TrackInfoDialog
         :visible="infoVisible"
         :track="track"
@@ -287,6 +435,12 @@
   import { formatDuration } from '@/shared/utils'
   import { useRouter, useRoute } from 'vue-router'
   import TrackInfoDialog from '@/player/TrackInfoDialog.vue'
+  import {
+    connectClient,
+    connectState,
+    activeRemoteDevice,
+    otherConnectDevices
+  } from './connect'
 
   export default defineComponent({
     name: 'Player',
@@ -314,12 +468,18 @@
       var INFO_MOVE_TOLERANCE = 8
 
       var track = computed(function () {
-        return playerStore.track
+        return playerStore.activeTrack
       })
 
       var isPlaying = computed(function () {
-        return playerStore.isPlaying
+        return playerStore.activeIsPlaying
       })
+
+      var isRemoteControl = computed(function () {
+        return playerStore.isRemoteControl
+      })
+
+      var connectPickerOpen = ref(false)
 
       var shuffleActive = computed(function () {
         return playerStore.shuffle
@@ -362,7 +522,7 @@
       })
 
       var duration = computed(function () {
-        return Number(playerStore.duration || 0)
+        return Number(playerStore.activeDuration || 0)
       })
 
       var displayTime = computed(function () {
@@ -370,7 +530,7 @@
           return dragTime.value
         }
 
-        return Number(playerStore.currentTime || 0)
+        return Number(playerStore.activeCurrentTime || 0)
       })
 
       var progressPercent = computed(function () {
@@ -395,8 +555,12 @@
         }).filter(Boolean).join(', ')
       })
 
+      var activeVolume = computed(function () {
+        return Number(playerStore.activeVolume != null ? playerStore.activeVolume : 1)
+      })
+
       var isMuted = computed(function () {
-        return Number(playerStore.volume || 0) <= 0.001
+        return activeVolume.value <= 0.001
       })
 
       var volumeIcon = computed(function () {
@@ -404,8 +568,59 @@
       })
 
       var volumePercent = computed(function () {
-        return Math.round(Number(playerStore.volume || 0) * 100)
+        return Math.round(activeVolume.value * 100)
       })
+
+      var localDeviceSubtitle = computed(function () {
+        if (activeRemoteDevice.value) {
+          return connectState.connected ? 'Conectado • Sem áudio local' : 'Modo controle remoto'
+        }
+        if (playerStore.track && playerStore.track.title) {
+          var artist = ''
+          if (playerStore.track.artists && playerStore.track.artists.length) {
+            artist = playerStore.track.artists.map(function (a) {
+              return a.name
+            }).filter(Boolean).join(', ')
+          }
+          return 'Tocando agora: ' + playerStore.track.title + (artist ? ' — ' + artist : '')
+        }
+        return connectState.connected ? 'Conectado • Tocando localmente' : 'Tocando localmente'
+      })
+
+      function formatDeviceSubtitle(device) {
+        if (!device || !device.track) {
+          return 'Online • Sem reprodução'
+        }
+        var artist = ''
+        if (device.track.artists && device.track.artists.length) {
+          artist = device.track.artists.map(function (a) {
+            return a.name
+          }).filter(Boolean).join(', ')
+        }
+        var prefix = device.isPlaying ? 'Tocando: ' : 'Pausado: '
+        var timePart = formatDuration(Number(device.currentTime || 0)) +
+          ' / ' + formatDuration(Number(device.duration || 0))
+        return prefix + device.track.title + (artist ? ' — ' + artist : '') + ' (' + timePart + ')'
+      }
+
+      function openConnectPicker() {
+        connectPickerOpen.value = !connectPickerOpen.value
+      }
+
+      function switchToLocal() {
+        connectClient.setRemoteTarget(null)
+        connectPickerOpen.value = false
+      }
+
+      function controlDevice(deviceId) {
+        connectClient.setRemoteTarget(deviceId)
+        connectPickerOpen.value = false
+      }
+
+      async function transferHere(deviceId) {
+        connectPickerOpen.value = false
+        await connectClient.transferFromDevice(deviceId)
+      }
 
       var isMobile = matchMedia('(pointer: coarse)').matches && navigator.maxTouchPoints > 0
 
@@ -828,9 +1043,21 @@
         favouriteIcon: favouriteIcon,
         playTitle: playTitle,
         volumeOpen: volumeOpen,
+        activeVolume: activeVolume,
         isMuted: isMuted,
         volumeIcon: volumeIcon,
         volumePercent: volumePercent,
+        isRemoteControl: isRemoteControl,
+        connectState: connectState,
+        remoteDevice: activeRemoteDevice,
+        otherDevices: otherConnectDevices,
+        connectPickerOpen: connectPickerOpen,
+        localDeviceSubtitle: localDeviceSubtitle,
+        formatDeviceSubtitle: formatDeviceSubtitle,
+        openConnectPicker: openConnectPicker,
+        switchToLocal: switchToLocal,
+        controlDevice: controlDevice,
+        transferHere: transferHere,
         infoVisible: infoVisible,
         openInfo: openInfo,
         onInfoContextMenu: onInfoContextMenu,
@@ -883,7 +1110,7 @@
 
   .player.visible {
     height: auto;
-    max-height: 140px;
+    max-height: 190px;
     pointer-events: auto;
   }
 
@@ -1151,6 +1378,219 @@
 
   .circle-btn:active {
     transform: scale(0.95);
+  }
+
+  .connect-devices-btn {
+    position: relative;
+  }
+
+  .connect-devices-btn.has-other-devices::after {
+    content: '';
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #1aa3b0;
+  }
+
+  .connect-devices-btn.connect-active {
+    border: 1px solid #63c98a;
+    color: #63c98a;
+  }
+
+  .connect-devices-btn.connect-active::after {
+    background: #63c98a;
+  }
+
+  .connect-remote-banner {
+    background: rgba(99, 201, 138, 0.16);
+    color: #63c98a;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 5px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .connect-banner-btn {
+    border: 1px solid rgba(99, 201, 138, 0.45);
+    background: rgba(9, 9, 11, 0.5);
+    color: #f4f4f5;
+    padding: 2px 9px;
+    border-radius: 8px;
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  .connect-modal-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.65);
+    z-index: 9998;
+  }
+
+  .connect-modal {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: min(28rem, 94vw);
+    max-height: 82vh;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    background: var(--theme-elevation-1, #121216);
+    border: 1px solid var(--theme-border-strong, rgba(255, 255, 255, 0.16));
+    border-radius: 14px;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.7);
+    z-index: 9999;
+    color: var(--theme-text, #f4f4f5);
+  }
+
+  .connect-modal-header {
+    padding: 14px 18px;
+    border-bottom: 1px solid var(--theme-border, rgba(255, 255, 255, 0.09));
+    background: var(--theme-elevation-2, #1a1a20);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .connect-modal-title {
+    font-size: 15px;
+    font-weight: 600;
+  }
+
+  .connect-mode-badge {
+    font-size: 11px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: rgba(26, 163, 176, 0.16);
+    color: #1aa3b0;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .connect-mode-badge.green {
+    background: rgba(99, 201, 138, 0.16);
+    color: #63c98a;
+  }
+
+  .connect-modal-body {
+    padding: 16px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .connect-device-card {
+    padding: 12px;
+    border-radius: 10px;
+    background: var(--theme-elevation-2, #1a1a20);
+    border: 1px solid var(--theme-border, rgba(255, 255, 255, 0.09));
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .connect-device-card.active {
+    border-color: #63c98a;
+    background: rgba(99, 201, 138, 0.08);
+  }
+
+  .connect-device-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .connect-device-meta {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .connect-device-icon {
+    width: 34px;
+    height: 34px;
+    border-radius: 8px;
+    background: var(--theme-elevation-3, #24242c);
+    display: grid;
+    place-items: center;
+    font-size: 16px;
+    flex-shrink: 0;
+  }
+
+  .connect-device-text {
+    min-width: 0;
+  }
+
+  .connect-device-name {
+    font-size: 14px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .connect-device-sub {
+    font-size: 12px;
+    color: var(--theme-text-muted, #a1a1aa);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .connect-device-actions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .connect-btn {
+    border: 1px solid var(--theme-border-strong, rgba(255, 255, 255, 0.16));
+    background: var(--theme-elevation-3, #24242c);
+    color: var(--theme-text, #f4f4f5);
+    padding: 6px 11px;
+    border-radius: 8px;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  .connect-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .connect-btn.primary {
+    background: #1aa3b0;
+    border-color: #1aa3b0;
+    color: #061316;
+    font-weight: 600;
+  }
+
+  .connect-btn.green {
+    background: #63c98a;
+    border-color: #63c98a;
+    color: #07190e;
+    font-weight: 600;
+  }
+
+  .connect-empty {
+    font-size: 12px;
+    color: var(--theme-text-muted, #a1a1aa);
+    text-align: center;
+    padding: 10px 6px;
   }
 
   .volume-wrap,
