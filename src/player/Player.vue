@@ -23,13 +23,6 @@
         @click.stop
       >
         <span>Controlando: {{ remoteDevice.deviceName }}</span>
-        <button
-          type="button"
-          class="connect-banner-btn"
-          @click.stop="switchToLocal"
-        >
-          Voltar p/ local
-        </button>
       </div>
 
       <!-- Thin interactive progress bar at the top of the player -->
@@ -1414,17 +1407,6 @@
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-  }
-
-  .connect-banner-btn {
-    border: 1px solid rgba(99, 201, 138, 0.45);
-    background: rgba(9, 9, 11, 0.5);
-    color: #f4f4f5;
-    padding: 2px 9px;
-    border-radius: 8px;
-    font-size: 11px;
-    font-weight: 500;
-    cursor: pointer;
   }
 
   .connect-modal-overlay {
