@@ -18,6 +18,7 @@ import {
   createCrossfadeCoordinator,
   loadCrossfadeSettings
 } from './crossfade'
+import { createMemoryPrebuffer } from './prebuffer'
 
 // ---------------------------------------------------------------------------
 // ReplayGain
@@ -99,6 +100,7 @@ export function AudioController() {
   this._stallController = null
   this._crossfadeState = null
   this._preloadedUrlCache = null
+  this._memoryPrebuffer = createMemoryPrebuffer()
   this._context = null
   this.pipeline = null
 
@@ -201,6 +203,10 @@ AudioController.prototype.setBuffer = function(url, forUrl) {
  * @returns {void}
  */
 AudioController.prototype.setNextUrl = async function(url) {
+  if (this.nextUrl !== url) {
+    this._memoryPrebuffer.clear(true)
+  }
+
   this.nextUrl = url
 
   if (!this.preloadReady) {
@@ -220,14 +226,39 @@ AudioController.prototype.setNextUrl = async function(url) {
 }
 
 /**
- * Preload this.nextUrl.
+ * Return true when the next track URL is already pre-buffered or in-flight.
+ *
+ * @returns {boolean}
+ */
+AudioController.prototype.hasPrebufferedNext = function() {
+  var url = this.nextUrl
+
+  if (!url) {
+    return true
+  }
+
+  return this._memoryPrebuffer.hasBuffered(url) || this._memoryPrebuffer.isPreloading(url)
+}
+
+/**
+ * Trigger in-memory pre-buffering from timeupdate (avoids background setTimeout throttling).
+ *
+ * @returns {void}
+ */
+AudioController.prototype.triggerPrebuffer = function() {
+  this.preloadReady = true
+  this.preloadNext().catch(function() {})
+}
+
+/**
+ * Preload this.nextUrl into memory (Blob URL) and fallback cache/buffer.
  *
  * @returns {Promise<void>}
  */
 AudioController.prototype.preloadNext = async function() {
   var url = this.nextUrl
 
-  if (!url || this.preloadedFor === url) {
+  if (!url || (this.preloadedFor === url && this.hasPrebufferedNext())) {
     return
   }
 
@@ -235,7 +266,7 @@ AudioController.prototype.preloadNext = async function() {
   // Mark as in-flight immediately so concurrent calls for the same URL stop.
   this.preloadedFor = url
 
-  var cachedUrl = await useCacheStore().getCachedUrl(url)
+  var blobUrl = await this._memoryPrebuffer.preload(url)
 
   if (token !== this.changeToken || this.nextUrl !== url) {
     if (this.preloadedFor === url) {
@@ -245,18 +276,32 @@ AudioController.prototype.preloadNext = async function() {
   }
 
   if (isIosWebKit()) {
-    this._preloadedUrlCache = {
-      originalUrl: url,
-      cachedUrl: cachedUrl
+    if (!blobUrl) {
+      var cachedUrl = await useCacheStore().getCachedUrl(url)
+      if (token === this.changeToken && this.nextUrl === url) {
+        this._preloadedUrlCache = {
+          originalUrl: url,
+          cachedUrl: cachedUrl
+        }
+      }
     }
-    console.info('audio.preloadUrl(ios):', cachedUrl)
+    console.info('audio.preloadUrl(ios):', blobUrl || url)
+    return
+  }
+
+  var resolvedUrl = blobUrl || await useCacheStore().getCachedUrl(url)
+
+  if (token !== this.changeToken || this.nextUrl !== url) {
+    if (this.preloadedFor === url) {
+      this.preloadedFor = undefined
+    }
     return
   }
 
   this.discardPreload(false)
-  this.setBuffer(cachedUrl, url)
+  this.setBuffer(resolvedUrl, url)
   this.preloadedFor = url
-  console.info('audio.setBuffer(2):', cachedUrl)
+  console.info('audio.setBuffer(2):', resolvedUrl)
 }
 
 /**
@@ -544,6 +589,8 @@ AudioController.prototype.stop = async function() {
   this.preloadReady = false
   this.nextUrl = undefined
   this.preloadedFor = undefined
+  this._preloadedUrlCache = null
+  this._memoryPrebuffer.clear(false)
   this.discardPreload()
 
   if (this.pipeline) {
@@ -693,6 +740,7 @@ AudioController.prototype.loadTrack = async function(options) {
   }
 
   // New track: reset preload state and remember the target next URL.
+  this._memoryPrebuffer.cancelInFlight()
   this.nextUrl = options.nextUrl
   this.preloadReady = false
   this.preloadedFor = undefined
@@ -706,9 +754,12 @@ AudioController.prototype.loadTrack = async function(options) {
     !!this.pipeline &&
     this.pipeline.isDirect === useDirect
 
+  var memBlobUrl = this._memoryPrebuffer.consume(currentUrl)
   var cachedUrl = null
 
-  if (this._preloadedUrlCache && this._preloadedUrlCache.originalUrl === currentUrl) {
+  if (memBlobUrl) {
+    cachedUrl = memBlobUrl
+  } else if (this._preloadedUrlCache && this._preloadedUrlCache.originalUrl === currentUrl) {
     cachedUrl = this._preloadedUrlCache.cachedUrl
     this._preloadedUrlCache = null
   } else if (reusingIosPipeline) {
@@ -731,6 +782,7 @@ AudioController.prototype.loadTrack = async function(options) {
     nextPipeline = this.pipeline
     this._detachPipelineHandlers(nextPipeline)
     nextPipeline.audio.src = cachedUrl || currentUrl
+    this._memoryPrebuffer.markActiveSrc(nextPipeline.audio.src)
   } else {
     var targetAudio = null
 
@@ -740,6 +792,7 @@ AudioController.prototype.loadTrack = async function(options) {
     }
 
     targetAudio = this.buffer
+    this._memoryPrebuffer.markActiveSrc(targetAudio.src)
 
     nextPipeline = createPipeline(useDirect ? null : this.getAudioContext(), {
       direct: useDirect,

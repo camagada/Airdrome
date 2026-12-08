@@ -9,6 +9,7 @@ import { sleep } from '@/shared/utils'
 import { audio, storedReplayGainMode } from './audio'
 import { isIosWebKit } from './audioStability'
 import { shouldTriggerCrossfade } from './crossfade'
+import { selectAudioCodec, shouldTriggerPrebuffer } from './prebuffer'
 import { claimSession, onPlaybackStopped, onUnload } from './session'
 
 var mediaSession = navigator.mediaSession
@@ -28,20 +29,14 @@ var isMobile = matchMedia('(pointer: coarse)').matches && navigator.maxTouchPoin
 export async function setupAudio(playerStore, mainStore) {
   function setCodec() {
     var probe = document.createElement('audio')
-    var supported = {
-      opus: probe.canPlayType('audio/ogg; codecs=opus') ||
-        probe.canPlayType('audio/webm; codecs=opus'),
-      aac: probe.canPlayType('audio/aac')
-    }
-    var preference = ['opus', 'aac']
-    var codec = 'mp3'
-
-    for (var i = 0; i < preference.length; i++) {
-      if (supported[preference[i]]) {
-        codec = preference[i]
-        break
-      }
-    }
+    var codec = selectAudioCodec({
+      isIos: isIosWebKit(),
+      canPlayOpus: !!(
+        probe.canPlayType('audio/ogg; codecs=opus') ||
+        probe.canPlayType('audio/webm; codecs=opus')
+      ),
+      canPlayAac: !!probe.canPlayType('audio/aac')
+    })
 
     console.info('Codec:', codec)
     localStorage.setItem('audioCodec', codec)
@@ -634,13 +629,22 @@ export async function setupAudio(playerStore, mainStore) {
       playerStore.saveQueue()
     }
 
+    var duration = playerStore.duration
+    var remaining = duration - time
+
+    if (track && isPlaying && shouldTriggerPrebuffer({
+      currentTime: time,
+      duration: duration,
+      hasNextUrl: !!(playerStore.nextTrack && playerStore.nextTrack.url),
+      alreadyBuffered: audio.hasPrebufferedNext()
+    })) {
+      audio.triggerPrebuffer()
+    }
+
     // Ignore the first 20s to avoid false triggers on seek or slow loads.
     if (!track || !isPlaying || time < 20) {
       return
     }
-
-    var duration = playerStore.duration
-    var remaining = duration - time
 
     if (shouldTriggerCrossfade({
       enabled: !isIosWebKit() && playerStore.crossfadeEnabled,

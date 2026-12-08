@@ -72,6 +72,11 @@ import {
   DEFAULT_AURORA_PALETTE
 } from '../src/player/auroraColors.js'
 import {
+  selectAudioCodec,
+  shouldTriggerPrebuffer,
+  createMemoryPrebuffer
+} from '../src/player/prebuffer.js'
+import {
   setCoverOverride,
   getCoverOverride,
   removeCoverOverride,
@@ -1327,4 +1332,104 @@ test('extractPaletteFromPixels extracts vibrant colors and falls back safely', f
   assert.match(palette.c2, /^#[0-9a-f]{6}$/)
   assert.match(palette.c3, /^#[0-9a-f]{6}$/)
   assert.notEqual(palette.c1, palette.c2)
+})
+
+test('selectAudioCodec avoids opus on iOS and shouldTriggerPrebuffer uses timeupdate thresholds', function() {
+  assert.equal(selectAudioCodec({ isIos: true, canPlayOpus: true, canPlayAac: true }), 'mp3')
+  assert.equal(selectAudioCodec({ isIos: false, canPlayOpus: true, canPlayAac: true }), 'opus')
+  assert.equal(selectAudioCodec({ isIos: false, canPlayOpus: false, canPlayAac: true }), 'aac')
+  assert.equal(selectAudioCodec({ isIos: false, canPlayOpus: false, canPlayAac: false }), 'mp3')
+
+  assert.equal(shouldTriggerPrebuffer({
+    currentTime: 5,
+    duration: 180,
+    hasNextUrl: true,
+    alreadyBuffered: false
+  }), false)
+
+  assert.equal(shouldTriggerPrebuffer({
+    currentTime: 10,
+    duration: 180,
+    hasNextUrl: true,
+    alreadyBuffered: false
+  }), true)
+
+  assert.equal(shouldTriggerPrebuffer({
+    currentTime: 3,
+    duration: 30,
+    hasNextUrl: true,
+    alreadyBuffered: false
+  }), true)
+
+  assert.equal(shouldTriggerPrebuffer({
+    currentTime: 25,
+    duration: 180,
+    hasNextUrl: true,
+    alreadyBuffered: true
+  }), false)
+})
+
+test('createMemoryPrebuffer buffers blob URL, aborts stale fetches, safely revokes and falls back on error', async function() {
+  var revoked = []
+  var aborted = 0
+  var blobCounter = 0
+
+  function FakeAbortController() {
+    var self = this
+    this.signal = { aborted: false }
+    this.abort = function() {
+      self.signal.aborted = true
+      aborted += 1
+    }
+  }
+
+  var prebuffer = createMemoryPrebuffer({
+    AbortControllerClass: FakeAbortController,
+    createObjectURL: function() {
+      blobCounter += 1
+      return 'blob:track-' + blobCounter
+    },
+    revokeObjectURL: function(url) {
+      revoked.push(url)
+    },
+    fetchFn: async function(url, opts) {
+      if (url.indexOf('fail') !== -1) {
+        return { ok: false, status: 500 }
+      }
+      if (url.indexOf('slow') !== -1) {
+        await new Promise(function(resolve) { setTimeout(resolve, 25) })
+        if (opts && opts.signal && opts.signal.aborted) {
+          throw new Error('AbortError')
+        }
+      }
+      return {
+        ok: true,
+        blob: async function() { return { size: 123 } }
+      }
+    }
+  })
+
+  // 1) Error response -> silent null fallback
+  assert.equal(await prebuffer.preload('https://navidrome/rest/stream?id=fail'), null)
+
+  // 2) Preload slow URL, then abort by preloading a new URL
+  var pSlow = prebuffer.preload('https://navidrome/rest/stream?id=slow')
+  var pFast = prebuffer.preload('https://navidrome/rest/stream?id=2')
+  var slowRes = await pSlow
+  var fastRes = await pFast
+
+  assert.equal(slowRes, null)
+  assert.equal(aborted, 1)
+  assert.equal(fastRes, 'blob:track-1')
+  assert.equal(prebuffer.hasBuffered('https://navidrome/rest/stream?id=2'), true)
+
+  // 3) Consume delivers blob URL synchronously and protects active src from premature revocation
+  var consumed = prebuffer.consume('https://navidrome/rest/stream?id=2')
+  assert.equal(consumed, 'blob:track-1')
+  prebuffer.clear(true)
+  assert.deepEqual(revoked, [])
+
+  // Moving active src to another track revokes the previous blob URL safely
+  prebuffer.markActiveSrc('https://navidrome/rest/stream?id=3')
+  assert.deepEqual(revoked, ['blob:track-1'])
 })
