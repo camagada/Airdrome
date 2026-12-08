@@ -643,7 +643,7 @@ export async function setupAudio(playerStore, mainStore) {
     var remaining = duration - time
 
     if (shouldTriggerCrossfade({
-      enabled: playerStore.crossfadeEnabled,
+      enabled: !isIosWebKit() && playerStore.crossfadeEnabled,
       durationSec: playerStore.crossfadeDuration,
       trackDuration: duration,
       currentTime: time,

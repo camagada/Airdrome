@@ -903,9 +903,8 @@ test('isIosWebKit and shouldBypassWebAudio bypass Web Audio on iOS without activ
   assert.equal(isIosWebKit({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64)', platform: 'Linux x86_64', maxTouchPoints: 0 }), false)
 
   assert.equal(shouldBypassWebAudio({ isIos: true, replayGainMode: 0, stereoWidthEnabled: false }), true)
-  assert.equal(shouldBypassWebAudio({ isIos: true, replayGainMode: 0, stereoWidthEnabled: false, crossfadeEnabled: true }), false)
-  assert.equal(shouldBypassWebAudio({ isIos: true, replayGainMode: 1, stereoWidthEnabled: false }), false)
-  assert.equal(shouldBypassWebAudio({ isIos: true, replayGainMode: 0, stereoWidthEnabled: true }), false)
+  assert.equal(shouldBypassWebAudio({ isIos: true, replayGainMode: 0, stereoWidthEnabled: false, crossfadeEnabled: true }), true)
+  assert.equal(shouldBypassWebAudio({ isIos: true, replayGainMode: 1, stereoWidthEnabled: true }), true)
   assert.equal(shouldBypassWebAudio({ isIos: false, replayGainMode: 0, stereoWidthEnabled: false }), false)
 })
 

@@ -39,32 +39,15 @@ export function isIosWebKit(nav) {
 
 /**
  * Return true when iOS should bypass Web Audio and use HTMLAudioElement directly.
+ * On iOS/iPadOS Safari/WebKit, AudioContext + createMediaElementSource is
+ * suspended in background/track transitions and silences playback.
  *
  * @param {Object} options
  * @param {boolean} options.isIos
- * @param {number} options.replayGainMode
- * @param {boolean} options.stereoWidthEnabled
- * @param {boolean} [options.crossfadeEnabled]
  * @returns {boolean}
  */
 export function shouldBypassWebAudio(options) {
-  if (!options || !options.isIos) {
-    return false
-  }
-
-  if (options.replayGainMode !== 0) {
-    return false
-  }
-
-  if (options.stereoWidthEnabled) {
-    return false
-  }
-
-  if (options.crossfadeEnabled) {
-    return false
-  }
-
-  return true
+  return !!(options && options.isIos)
 }
 
 /**
