@@ -237,6 +237,7 @@ export async function setupAudio(playerStore, mainStore) {
     }
 
     playerStore.isPlaying = false
+    playerStore.isBuffering = false
     onPlaybackStopped()
     pauseTime = Date.now()
     playerStore.setMediaSessionPosition()
@@ -267,6 +268,7 @@ export async function setupAudio(playerStore, mainStore) {
   }
 
   audio.onended = function() {
+    playerStore.isBuffering = false
     if (usePlaybackReport) {
       endSession(reportedDurationMs || lastPositionMs)
     }
@@ -284,6 +286,7 @@ export async function setupAudio(playerStore, mainStore) {
   }
 
   audio.onerror = function(error) {
+    playerStore.isBuffering = false
     console.warn('[Audio] Fatal error', error)
 
     var reportedError = error
