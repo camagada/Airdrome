@@ -1,7 +1,8 @@
 // Default.vue
 <template>
   <div>
-    <div class="min-vh-100 d-flex">
+    <div v-if="showThemeWallpaper" class="bg-aurora" aria-hidden="true" />
+    <div class="min-vh-100 d-flex app-shell">
       <Sidebar />
       <main class="container-fluid py-2">
         <TopNav />
@@ -18,7 +19,8 @@
 </template>
 
 <script>
-  import { defineComponent } from 'vue'
+  import { defineComponent, computed } from 'vue'
+  import { useRoute } from 'vue-router'
   import TopNav from '@/app/TopNav.vue'
   import Sidebar from '@/app/Sidebar.vue'
   import Player from '@/player/Player.vue'
@@ -37,15 +39,36 @@
 
     setup: function () {
       var store = useMainStore()
+      var route = useRoute()
+
+      var showThemeWallpaper = computed(function () {
+        return route.name !== 'queue'
+      })
 
       return {
         store: store,
+        showThemeWallpaper: showThemeWallpaper,
       }
     },
   })
 </script>
 
 <style scoped>
+  .bg-aurora {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 0;
+    background:
+      radial-gradient(90% 45% at 15% 0%, color-mix(in srgb, var(--bs-primary, #63c98a) 14%, transparent) 0%, transparent 70%),
+      radial-gradient(80% 45% at 95% 85%, color-mix(in srgb, var(--bs-primary, #63c98a) 9%, transparent) 0%, transparent 70%);
+  }
+
+  .app-shell {
+    position: relative;
+    z-index: 1;
+  }
+
   main {
     margin-bottom: 80px;
     overflow-x: hidden;
