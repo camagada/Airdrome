@@ -1,12 +1,6 @@
 // Sidebar.vue
 <template>
   <div class="main-content sidebar-container">
-    <div
-      class="sidebar-ambient d-none d-md-block"
-      :class="{ 'is-active': auroraState.active }"
-      :style="sidebarAmbientStyle"
-      aria-hidden="true"
-    />
     <div class="sidebar-fixed d-none d-md-block">
       <SidebarNav />
     </div>
@@ -26,10 +20,9 @@
 </template>
 
 <script>
-  import { defineComponent, computed, watch } from 'vue'
+  import { defineComponent, watch } from 'vue'
   import SidebarNav from './SidebarNav.vue'
   import { useMainStore } from '@/shared/store'
-  import { auroraState } from '@/player/auroraState'
   import { useRoute } from 'vue-router'
 
   export default defineComponent({
@@ -49,18 +42,8 @@
         }
       )
 
-      var sidebarAmbientStyle = computed(function () {
-        return {
-          '--c1': auroraState.c1,
-          '--c2': auroraState.c2,
-          '--fx-opacity': '0.85'
-        }
-      })
-
       return {
         store: store,
-        auroraState: auroraState,
-        sidebarAmbientStyle: sidebarAmbientStyle,
       }
     },
   })
@@ -68,28 +51,8 @@
 
 <style>
   .sidebar-container {
-    position: relative;
-    overflow: hidden;
     background: var(--theme-elevation-0);
     min-height: 100vh;
-  }
-
-  .sidebar-ambient {
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    opacity: 0;
-    transition: opacity 0.45s ease, background 0.6s ease;
-    background:
-      radial-gradient(ellipse 95% 48% at 100% 28%, var(--c1), transparent 72%),
-      radial-gradient(ellipse 85% 55% at 100% 62%, var(--c2), transparent 78%),
-      linear-gradient(to left, color-mix(in srgb, var(--c1) 20%, transparent), transparent 65%);
-    filter: blur(28px);
-    z-index: 501;
-  }
-
-  .sidebar-ambient.is-active {
-    opacity: calc(0.28 * var(--fx-opacity, 0.85));
   }
 
   @media (min-width: 768px) {

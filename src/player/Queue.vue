@@ -175,7 +175,6 @@
   import { usePlayerStore } from '@/player/store'
   import { buildCoverFlowWindow } from '@/player/coverFlow'
   import { extractImagePalette, DEFAULT_AURORA_PALETTE } from '@/player/auroraColors'
-  import { auroraState } from '@/player/auroraState'
   import fallbackImage from '@/shared/assets/fallback.svg'
   import TrackList from '@/library/track/TrackList.vue'
   import TrackMenuItem from '@/shared/components/TrackMenuItem.vue'
@@ -234,6 +233,7 @@
       })
 
       var isPageVisible = ref(true)
+      var auroraPalette = ref(Object.assign({}, DEFAULT_AURORA_PALETTE))
 
       var isAuroraPlaying = computed(function () {
         return isPageVisible.value &&
@@ -244,12 +244,12 @@
 
       var auroraVars = computed(function () {
         return {
-          '--c1': auroraState.c1,
-          '--c2': auroraState.c2,
-          '--c3': auroraState.c3,
-          '--fx-opacity': '0.85',
-          '--fx-scale': '1',
-          '--fx-duration': '1.8s',
+          '--c1': auroraPalette.value.c1,
+          '--c2': auroraPalette.value.c2,
+          '--c3': auroraPalette.value.c3,
+          '--fx-opacity': '0.45',
+          '--fx-scale': '0.98',
+          '--fx-duration': '2.4s',
           '--fx-play-state': isAuroraPlaying.value ? 'running' : 'paused'
         }
       })
@@ -265,9 +265,7 @@
           var reqId = paletteRequestId
 
           if (!imageUrl) {
-            auroraState.c1 = DEFAULT_AURORA_PALETTE.c1
-            auroraState.c2 = DEFAULT_AURORA_PALETTE.c2
-            auroraState.c3 = DEFAULT_AURORA_PALETTE.c3
+            auroraPalette.value = Object.assign({}, DEFAULT_AURORA_PALETTE)
             return
           }
 
@@ -276,18 +274,8 @@
               return
             }
 
-            auroraState.c1 = palette.c1
-            auroraState.c2 = palette.c2
-            auroraState.c3 = palette.c3
+            auroraPalette.value = palette
           })
-        },
-        { immediate: true }
-      )
-
-      watch(
-        isAuroraPlaying,
-        function (active) {
-          auroraState.active = active
         },
         { immediate: true }
       )
@@ -302,12 +290,10 @@
 
       onDeactivated(function () {
         isPageVisible.value = false
-        auroraState.active = false
       })
 
       onBeforeUnmount(function () {
         isPageVisible.value = false
-        auroraState.active = false
       })
 
       var carouselCaptionTitle = computed(function () {
