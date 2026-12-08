@@ -22,6 +22,11 @@ import {
   clampCrossfadeDuration
 } from './crossfade'
 import { saveSession } from './session'
+import { isIosWebKit } from './audioStability'
+import {
+  resolveSwitchCrossfadeDuration,
+  runPrebufferedSwitch
+} from './prebuffer'
 
 // ---------------------------------------------------------------------------
 // Clean up keys that are no longer used
@@ -47,6 +52,56 @@ var extending = null
 // MediaSession requires a non-zero playback rate; 1 = normal speed.
 var mediaSessionProgressRate = 1
 var initialCrossfade = loadCrossfadeSettings()
+var manualSwitchToken = 0
+
+/**
+ * Execute a manual playlist/track switch with pre-buffering when audio is already playing.
+ *
+ * @param {object} store - Player store instance.
+ * @param {Track|null} targetTrack - Track to load.
+ * @param {Function} applyQueueFn - Synchronous callback that updates queue/queueIndex.
+ * @returns {Promise<boolean>} True when committed, false when cancelled.
+ */
+async function executePrebufferedSwitch(store, targetTrack, applyQueueFn) {
+  return await runPrebufferedSwitch({
+    nextToken: function() {
+      manualSwitchToken += 1
+      return manualSwitchToken
+    },
+    isCurrentToken: function(token) {
+      return token === manualSwitchToken
+    },
+    isPlaying: store.isPlaying,
+    hasCurrentTrack: !!store.track,
+    targetUrl: targetTrack ? targetTrack.url : '',
+    prebufferFn: function(url) {
+      return audio.prebufferTrackUrl(url)
+    },
+    cancelPrebufferFn: function() {
+      audio.cancelPrebuffer()
+    },
+    getCrossfadeDuration: function() {
+      return resolveSwitchCrossfadeDuration({
+        isIos: isIosWebKit(),
+        crossfadeEnabled: store.crossfadeEnabled,
+        crossfadeDuration: store.crossfadeDuration,
+        defaultSwitchSec: 2
+      })
+    },
+    commitAndLoad: async function(loadOptions) {
+      store.inTransition = true
+      applyQueueFn()
+
+      try {
+        await store.loadTrack(loadOptions)
+        store.inTransition = false
+      } catch (error) {
+        store.inTransition = false
+        throw error
+      }
+    }
+  })
+}
 
 /**
  * @typedef {import('@/shared/api').Track} Track
@@ -327,16 +382,12 @@ export var usePlayerStore = defineStore('player', {
      * @returns {Promise<void>}
      */
     playTrackListIndex: async function(index) {
-      this.inTransition = true
-      this.setQueueIndex(index)
+      var self = this
+      var targetTrack = this.queue && this.queue[index] ? this.queue[index] : null
 
-      try {
-        await this.loadTrack({ fade: true })
-        this.inTransition = false
-      } catch (error) {
-        this.inTransition = false
-        throw error
-      }
+      await executePrebufferedSwitch(this, targetTrack, function() {
+        self.setQueueIndex(index)
+      })
     },
 
     /**
@@ -347,8 +398,8 @@ export var usePlayerStore = defineStore('player', {
      * @returns {Promise<void>}
      */
     playTrackList: async function(tracks, index) {
+      var self = this
       var list = tracks
-      this.inTransition = true
 
       if (index == null) {
         index = this.shuffle ? Math.floor(Math.random() * list.length) : 0
@@ -360,19 +411,15 @@ export var usePlayerStore = defineStore('player', {
         index = 0
       }
 
-      if (!trackListEquals(this.queue || [], list)) {
-        this.setQueue(list)
-      }
+      var targetTrack = list && list[index] ? list[index] : null
 
-      this.setQueueIndex(index)
+      await executePrebufferedSwitch(this, targetTrack, function() {
+        if (!trackListEquals(self.queue || [], list)) {
+          self.setQueue(list)
+        }
 
-      try {
-        await this.loadTrack({ fade: true })
-        this.inTransition = false
-      } catch (error) {
-        this.inTransition = false
-        throw error
-      }
+        self.setQueueIndex(index)
+      })
     },
 
     /** Resume playback. */

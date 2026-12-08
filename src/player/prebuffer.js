@@ -253,3 +253,74 @@ export function createMemoryPrebuffer(options) {
     clear: clear
   }
 }
+
+/**
+ * Resolve crossfade duration (in seconds) for a manual track/playlist switch.
+ * Returns 0 on iOS (instant swap on the unlocked HTMLAudioElement), or
+ * configured crossfadeDuration / default 2s on desktop.
+ *
+ * @param {Object} options
+ * @param {boolean} options.isIos
+ * @param {boolean} options.crossfadeEnabled
+ * @param {number} options.crossfadeDuration
+ * @param {number} [options.defaultSwitchSec]
+ * @returns {number}
+ */
+export function resolveSwitchCrossfadeDuration(options) {
+  if (!options || options.isIos) {
+    return 0
+  }
+
+  if (options.crossfadeEnabled && isFinite(options.crossfadeDuration) && options.crossfadeDuration > 0) {
+    return options.crossfadeDuration
+  }
+
+  return options.defaultSwitchSec != null ? options.defaultSwitchSec : 2
+}
+
+/**
+ * Coordinate a pre-buffered manual track/playlist switch with token cancellation.
+ *
+ * @param {Object} options
+ * @param {Function} options.nextToken - Returns a monotonically increasing token.
+ * @param {Function} options.isCurrentToken - Checks whether a token is still latest.
+ * @param {boolean} options.isPlaying
+ * @param {boolean} options.hasCurrentTrack
+ * @param {string|null|undefined} options.targetUrl
+ * @param {Function} options.prebufferFn - async (url) => string|null
+ * @param {Function} [options.cancelPrebufferFn]
+ * @param {Function} options.getCrossfadeDuration - () => number
+ * @param {Function} options.commitAndLoad - async (loadOptions) => void
+ * @returns {Promise<boolean>} True if committed, false if superseded.
+ */
+export async function runPrebufferedSwitch(options) {
+  var token = options.nextToken()
+
+  if (!options.isPlaying || !options.hasCurrentTrack || !options.targetUrl) {
+    if (options.cancelPrebufferFn) {
+      options.cancelPrebufferFn()
+    }
+    await options.commitAndLoad({ fade: true })
+    return true
+  }
+
+  try {
+    await options.prebufferFn(options.targetUrl)
+  } catch (error) {
+    // Best-effort prebuffer: fall back to normal loadTrack on failure.
+  }
+
+  if (!options.isCurrentToken(token)) {
+    return false
+  }
+
+  var crossfadeSec = options.getCrossfadeDuration()
+
+  if (crossfadeSec > 0) {
+    await options.commitAndLoad({ fade: false, crossfade: crossfadeSec })
+  } else {
+    await options.commitAndLoad({ fade: true })
+  }
+
+  return true
+}

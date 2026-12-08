@@ -101,6 +101,7 @@ export function AudioController() {
   this._crossfadeState = null
   this._preloadedUrlCache = null
   this._memoryPrebuffer = createMemoryPrebuffer()
+  this._manualPrebuffering = false
   this._context = null
   this.pipeline = null
 
@@ -231,6 +232,10 @@ AudioController.prototype.setNextUrl = async function(url) {
  * @returns {boolean}
  */
 AudioController.prototype.hasPrebufferedNext = function() {
+  if (this._manualPrebuffering) {
+    return true
+  }
+
   var url = this.nextUrl
 
   if (!url) {
@@ -251,11 +256,44 @@ AudioController.prototype.triggerPrebuffer = function() {
 }
 
 /**
+ * Pre-buffer a specific track URL into memory for a manual playlist/track switch.
+ *
+ * @param {string} url - Stream URL to pre-buffer.
+ * @returns {Promise<string|null>} Buffered blob URL or null on failure/abort.
+ */
+AudioController.prototype.prebufferTrackUrl = async function(url) {
+  if (!url) {
+    return null
+  }
+
+  this._manualPrebuffering = true
+  try {
+    return await this._memoryPrebuffer.preload(url)
+  } finally {
+    this._manualPrebuffering = false
+  }
+}
+
+/**
+ * Cancel any in-flight pre-buffer fetch.
+ *
+ * @returns {void}
+ */
+AudioController.prototype.cancelPrebuffer = function() {
+  this._manualPrebuffering = false
+  this._memoryPrebuffer.cancelInFlight()
+}
+
+/**
  * Preload this.nextUrl into memory (Blob URL) and fallback cache/buffer.
  *
  * @returns {Promise<void>}
  */
 AudioController.prototype.preloadNext = async function() {
+  if (this._manualPrebuffering) {
+    return
+  }
+
   var url = this.nextUrl
 
   if (!url || (this.preloadedFor === url && this.hasPrebufferedNext())) {

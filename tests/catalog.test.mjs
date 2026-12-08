@@ -74,7 +74,9 @@ import {
 import {
   selectAudioCodec,
   shouldTriggerPrebuffer,
-  createMemoryPrebuffer
+  createMemoryPrebuffer,
+  resolveSwitchCrossfadeDuration,
+  runPrebufferedSwitch
 } from '../src/player/prebuffer.js'
 import {
   setCoverOverride,
@@ -1432,4 +1434,106 @@ test('createMemoryPrebuffer buffers blob URL, aborts stale fetches, safely revok
   // Moving active src to another track revokes the previous blob URL safely
   prebuffer.markActiveSrc('https://navidrome/rest/stream?id=3')
   assert.deepEqual(revoked, ['blob:track-1'])
+})
+
+test('resolveSwitchCrossfadeDuration returns 0 on iOS and configured or 2s on desktop', function() {
+  assert.equal(resolveSwitchCrossfadeDuration({
+    isIos: true,
+    crossfadeEnabled: true,
+    crossfadeDuration: 6,
+    defaultSwitchSec: 2
+  }), 0)
+
+  assert.equal(resolveSwitchCrossfadeDuration({
+    isIos: false,
+    crossfadeEnabled: true,
+    crossfadeDuration: 5,
+    defaultSwitchSec: 2
+  }), 5)
+
+  assert.equal(resolveSwitchCrossfadeDuration({
+    isIos: false,
+    crossfadeEnabled: false,
+    crossfadeDuration: 5,
+    defaultSwitchSec: 2
+  }), 2)
+})
+
+test('runPrebufferedSwitch buffers before committing, cancels superseded clicks, and falls back gracefully', async function() {
+  var currentToken = 0
+  var committed = []
+  var cancelledCount = 0
+  var resolvers = []
+
+  function makeOpts(label, opts) {
+    var o = opts || {}
+    return {
+      nextToken: function() {
+        currentToken += 1
+        return currentToken
+      },
+      isCurrentToken: function(t) {
+        return t === currentToken
+      },
+      isPlaying: o.isPlaying !== undefined ? o.isPlaying : true,
+      hasCurrentTrack: o.hasCurrentTrack !== undefined ? o.hasCurrentTrack : true,
+      targetUrl: 'https://navidrome/rest/stream?id=' + label,
+      prebufferFn: o.prebufferFn || function() {
+        return new Promise(function(resolve) {
+          resolvers.push({ label: label, resolve: resolve })
+        })
+      },
+      cancelPrebufferFn: function() {
+        cancelledCount += 1
+      },
+      getCrossfadeDuration: function() {
+        return o.crossfade !== undefined ? o.crossfade : 2
+      },
+      commitAndLoad: async function(loadOptions) {
+        committed.push({ label: label, loadOptions: loadOptions })
+      }
+    }
+  }
+
+  // 1) Rapid double switch while playing: first must NOT commit before buffer, and is cancelled by second
+  var p1 = runPrebufferedSwitch(makeOpts('album-a', { crossfade: 4 }))
+  assert.equal(committed.length, 0)
+
+  var p2 = runPrebufferedSwitch(makeOpts('album-b', { crossfade: 4 }))
+  assert.equal(committed.length, 0)
+
+  resolvers[0].resolve('blob:a')
+  resolvers[1].resolve('blob:b')
+  var res1 = await p1
+  var res2 = await p2
+
+  assert.equal(res1, false)
+  assert.equal(res2, true)
+  assert.deepEqual(committed, [{ label: 'album-b', loadOptions: { fade: false, crossfade: 4 } }])
+
+  // 2) Fallback when prebuffer throws or returns null
+  committed = []
+  var resErr = await runPrebufferedSwitch(makeOpts('err', {
+    crossfade: 0,
+    prebufferFn: async function() {
+      throw new Error('network')
+    }
+  }))
+  assert.equal(resErr, true)
+  assert.deepEqual(committed, [{ label: 'err', loadOptions: { fade: true } }])
+
+  // 3) Immediate load without prebuffer when not playing (cancels any stale prebuffer)
+  committed = []
+  var prebufferCalled = false
+  var resIdle = await runPrebufferedSwitch(makeOpts('idle', {
+    isPlaying: false,
+    prebufferFn: async function() {
+      prebufferCalled = true
+      return 'blob:idle'
+    }
+  }))
+  assert.equal(resIdle, true)
+  assert.equal(prebufferCalled, false)
+  assert.equal(cancelledCount, 1)
+  assert.deepEqual(committed, [{ label: 'idle', loadOptions: { fade: true } }])
 })
