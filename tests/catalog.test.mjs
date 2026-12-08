@@ -63,7 +63,8 @@ import {
   clampCrossfadeDuration,
   loadCrossfadeSettings,
   shouldTriggerCrossfade,
-  createDirectVolumeRamp
+  createDirectVolumeRamp,
+  createCrossfadeCoordinator
 } from '../src/player/crossfade.js'
 import {
   setCoverOverride,
@@ -897,6 +898,7 @@ test('isIosWebKit and shouldBypassWebAudio bypass Web Audio on iOS without activ
   assert.equal(isIosWebKit({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64)', platform: 'Linux x86_64', maxTouchPoints: 0 }), false)
 
   assert.equal(shouldBypassWebAudio({ isIos: true, replayGainMode: 0, stereoWidthEnabled: false }), true)
+  assert.equal(shouldBypassWebAudio({ isIos: true, replayGainMode: 0, stereoWidthEnabled: false, crossfadeEnabled: true }), false)
   assert.equal(shouldBypassWebAudio({ isIos: true, replayGainMode: 1, stereoWidthEnabled: false }), false)
   assert.equal(shouldBypassWebAudio({ isIos: true, replayGainMode: 0, stereoWidthEnabled: true }), false)
   assert.equal(shouldBypassWebAudio({ isIos: false, replayGainMode: 0, stereoWidthEnabled: false }), false)
@@ -1208,4 +1210,41 @@ test('createDirectVolumeRamp interpolates volume and cancels cleanly', function(
   assert.deepEqual(cleared, [77])
   tickFn()
   assert.equal(completed, false)
+})
+
+test('createCrossfadeCoordinator waits for incoming playing event and cancels cleanly', function() {
+  var fadeInCalls = []
+  var fadeOutCalls = []
+  var completed = 0
+  var timerFn = null
+  var cleared = []
+
+  var coordinator = createCrossfadeCoordinator({
+    durationSec: 6,
+    startFadeIn: function(d) { fadeInCalls.push(d) },
+    startFadeOut: function(d) { fadeOutCalls.push(d) },
+    onComplete: function() { completed += 1 },
+    setTimer: function(fn) { timerFn = fn; return 42 },
+    clearTimer: function(id) { cleared.push(id) }
+  })
+
+  // Before incoming playing fires, neither fade has started
+  assert.equal(coordinator.hasStarted(), false)
+  assert.equal(fadeInCalls.length, 0)
+  assert.equal(fadeOutCalls.length, 0)
+
+  // First onIncomingPlaying starts both fades and schedules completion
+  assert.equal(coordinator.onIncomingPlaying(), true)
+  assert.equal(coordinator.hasStarted(), true)
+  assert.deepEqual(fadeInCalls, [6])
+  assert.deepEqual(fadeOutCalls, [6])
+
+  // Duplicate playing event is ignored
+  assert.equal(coordinator.onIncomingPlaying(), false)
+
+  // Cancelling clears timer and prevents onComplete
+  coordinator.cancel()
+  assert.deepEqual(cleared, [42])
+  timerFn()
+  assert.equal(completed, 0)
 })

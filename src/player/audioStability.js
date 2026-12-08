@@ -44,6 +44,7 @@ export function isIosWebKit(nav) {
  * @param {boolean} options.isIos
  * @param {number} options.replayGainMode
  * @param {boolean} options.stereoWidthEnabled
+ * @param {boolean} [options.crossfadeEnabled]
  * @returns {boolean}
  */
 export function shouldBypassWebAudio(options) {
@@ -56,6 +57,10 @@ export function shouldBypassWebAudio(options) {
   }
 
   if (options.stereoWidthEnabled) {
+    return false
+  }
+
+  if (options.crossfadeEnabled) {
     return false
   }
 

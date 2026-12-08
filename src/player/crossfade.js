@@ -169,3 +169,60 @@ export function createDirectVolumeRamp(options) {
     }
   }
 }
+
+/**
+ * Coordinate parallel crossfade so outgoing fade-out starts only once the
+ * incoming track actually begins playing.
+ *
+ * @param {Object} options
+ * @param {number} options.durationSec
+ * @param {Function} options.startFadeIn
+ * @param {Function} options.startFadeOut
+ * @param {Function} options.onComplete
+ * @param {Function} [options.setTimer]
+ * @param {Function} [options.clearTimer]
+ * @returns {{ onIncomingPlaying: Function, cancel: Function, hasStarted: Function }}
+ */
+export function createCrossfadeCoordinator(options) {
+  var setTimer = options.setTimer || setTimeout
+  var clearTimer = options.clearTimer || clearTimeout
+  var started = false
+  var cancelled = false
+  var timerId = null
+
+  function onIncomingPlaying() {
+    if (cancelled || started) {
+      return false
+    }
+
+    started = true
+    options.startFadeIn(options.durationSec)
+    options.startFadeOut(options.durationSec)
+
+    timerId = setTimer(function() {
+      timerId = null
+      if (!cancelled && options.onComplete) {
+        options.onComplete()
+      }
+    }, Math.max(0, options.durationSec * 1000))
+
+    return true
+  }
+
+  function cancel() {
+    if (cancelled) {
+      return
+    }
+    cancelled = true
+    if (timerId !== null) {
+      clearTimer(timerId)
+      timerId = null
+    }
+  }
+
+  return {
+    onIncomingPlaying: onIncomingPlaying,
+    cancel: cancel,
+    hasStarted: function() { return started }
+  }
+}

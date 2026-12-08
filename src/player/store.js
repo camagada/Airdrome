@@ -771,6 +771,7 @@ export var usePlayerStore = defineStore('player', {
     /** Toggle crossfade and persist the choice. */
     toggleCrossfade: function() {
       this.crossfadeEnabled = !this.crossfadeEnabled
+      audio.setCrossfadeEnabled(this.crossfadeEnabled)
       localStorage.setItem('player.crossfadeEnabled', String(this.crossfadeEnabled))
     },
 

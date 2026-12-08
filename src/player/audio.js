@@ -13,7 +13,11 @@ import {
   createAudioContextRecovery,
   createStallRetryController
 } from './audioStability'
-import { createDirectVolumeRamp } from './crossfade'
+import {
+  createDirectVolumeRamp,
+  createCrossfadeCoordinator,
+  loadCrossfadeSettings
+} from './crossfade'
 
 // ---------------------------------------------------------------------------
 // ReplayGain
@@ -89,10 +93,13 @@ export function AudioController() {
   this.replayGainMode = ReplayGainMode.None
   this.replayGain = null
   this.stereoWidthEnabled = false
+  this.crossfadeEnabled = loadCrossfadeSettings().enabled
   this.volume = 1
   this._intentionallyPaused = false
   this._stallController = null
   this._crossfadeState = null
+  this._iosStandbyAudio = null
+  this._preloadedUrlCache = null
   this._context = null
   this.pipeline = null
 
@@ -238,6 +245,15 @@ AudioController.prototype.preloadNext = async function() {
     return
   }
 
+  if (isIosWebKit()) {
+    this._preloadedUrlCache = {
+      originalUrl: url,
+      cachedUrl: cachedUrl
+    }
+    console.info('audio.preloadUrl(ios):', cachedUrl)
+    return
+  }
+
   this.discardPreload(false)
   this.setBuffer(cachedUrl, url)
   this.preloadedFor = url
@@ -275,6 +291,16 @@ AudioController.prototype.discardPreload = function(resetUrl) {
 // ---------------------------------------------------------------------------
 
 /**
+ * Update whether crossfade is enabled so iOS switches to Web Audio GainNode.
+ *
+ * @param {boolean} value
+ * @returns {void}
+ */
+AudioController.prototype.setCrossfadeEnabled = function(value) {
+  this.crossfadeEnabled = value === true
+}
+
+/**
  * Return true when iOS should play directly via HTMLAudioElement without Web Audio.
  *
  * @returns {boolean}
@@ -283,8 +309,72 @@ AudioController.prototype.shouldUseDirectAudio = function() {
   return shouldBypassWebAudio({
     isIos: isIosWebKit(),
     replayGainMode: this.replayGainMode,
-    stereoWidthEnabled: this.stereoWidthEnabled
+    stereoWidthEnabled: this.stereoWidthEnabled,
+    crossfadeEnabled: this.crossfadeEnabled
   })
+}
+
+/**
+ * Unlock a second HTMLAudioElement on iOS during a user gesture for crossfade.
+ *
+ * @returns {void}
+ */
+AudioController.prototype._unlockIosStandbyAudio = function() {
+  if (!isIosWebKit() || this._iosStandbyAudio) {
+    return
+  }
+
+  var standby = new Audio()
+  standby.crossOrigin = 'anonymous'
+  standby.preload = 'auto'
+  standby.muted = true
+
+  try {
+    var p = standby.play()
+    if (p && typeof p.then === 'function') {
+      p.then(function() {
+        standby.pause()
+        standby.muted = false
+      }).catch(function() {
+        standby.muted = false
+      })
+    } else {
+      standby.pause()
+      standby.muted = false
+    }
+  } catch (error) {
+    standby.muted = false
+  }
+
+  this._iosStandbyAudio = standby
+}
+
+/**
+ * Release an outgoing pipeline: on iOS, keep its unlocked HTMLAudioElement in standby.
+ *
+ * @param {AudioPipeline} pipeline
+ * @returns {void}
+ */
+AudioController.prototype._releasePipeline = function(pipeline) {
+  if (!pipeline) {
+    return
+  }
+
+  if (isIosWebKit()) {
+    pipeline.audio.pause()
+    pipeline.audio.src = ''
+    try {
+      pipeline.audio.load()
+    } catch (error) {
+      // Ignore cleanup errors.
+    }
+    if (!this._iosStandbyAudio && (!this.pipeline || this.pipeline.audio !== pipeline.audio)) {
+      this._iosStandbyAudio = pipeline.audio
+    }
+    return
+  }
+
+  pipeline.dispose()
 }
 
 /**
@@ -325,6 +415,8 @@ AudioController.prototype._detachPipelineHandlers = function(pipeline) {
   pipeline.audio.ondurationchange = null
   pipeline.audio.onplaying = null
   pipeline.audio.onwaiting = null
+  pipeline.audio.onseeked = null
+  pipeline.audio.onloadedmetadata = null
 }
 
 /**
@@ -345,8 +437,8 @@ AudioController.prototype._cancelCrossfade = function() {
   var state = this._crossfadeState
   this._crossfadeState = null
 
-  if (state.timerId !== null) {
-    clearTimeout(state.timerId)
+  if (state.coordinator) {
+    state.coordinator.cancel()
   }
 
   if (state.outgoingPipeline) {
@@ -355,7 +447,7 @@ AudioController.prototype._cancelCrossfade = function() {
       state.outgoingPipeline._fadeCancel = null
     }
     this._detachPipelineHandlers(state.outgoingPipeline)
-    state.outgoingPipeline.dispose()
+    this._releasePipeline(state.outgoingPipeline)
   }
 }
 
@@ -526,6 +618,7 @@ AudioController.prototype.pause = async function() {
 AudioController.prototype.play = async function(options) {
   var settings = options || {}
   this._intentionallyPaused = false
+  this._unlockIosStandbyAudio()
 
   var pipeline = this.getActivePipeline()
 
@@ -648,57 +741,109 @@ AudioController.prototype.loadTrack = async function(options) {
   this.preloadReady = false
   this.preloadedFor = undefined
 
-  var needsBuffer = !this.buffer || this.bufferedFor !== currentUrl || this.buffer.error
-  var cachedUrl
-
-  if (needsBuffer) {
-    cachedUrl = await cacheStore.getCachedUrl(currentUrl)
-  } else {
-    // Keep the microtask boundary the previous promise chain had.
-    await Promise.resolve()
-  }
-
-  if (needsBuffer) {
-    this.setBuffer(cachedUrl, currentUrl)
-    console.info('audio.setBuffer(1):', cachedUrl)
-  }
-
+  var isIos = isIosWebKit()
   var useDirect = this.shouldUseDirectAudio()
-  var nextPipeline = createPipeline(useDirect ? null : this.getAudioContext(), {
-    direct: useDirect,
-    audio: this.buffer,
-    volume: this.volume,
-    replayGain: this.replayGainFactor(),
-    stereoWidth: this.stereoWidthEnabled
-  })
-
-  // Abort if another loadTrack() started while we were awaiting the cache.
-  if (token !== this.changeToken) {
-    nextPipeline.dispose()
-    return
-  }
-
   var crossfadeDuration = (options.crossfade > 0 && !options.paused && this.pipeline)
     ? options.crossfade
     : 0
+  var reusingIosPipeline = isIos &&
+    crossfadeDuration === 0 &&
+    !!this.pipeline &&
+    this.pipeline.isDirect === useDirect
+
+  var cachedUrl = null
+
+  if (this._preloadedUrlCache && this._preloadedUrlCache.originalUrl === currentUrl) {
+    cachedUrl = this._preloadedUrlCache.cachedUrl
+    this._preloadedUrlCache = null
+  } else if (!reusingIosPipeline && !(!this.buffer || this.bufferedFor !== currentUrl || this.buffer.error)) {
+    cachedUrl = this.buffer.src
+  } else {
+    cachedUrl = await cacheStore.getCachedUrl(currentUrl)
+  }
+
+  if (token !== this.changeToken) {
+    return
+  }
+
+  var nextPipeline = null
   var outgoingPipeline = null
 
-  if (crossfadeDuration > 0) {
-    outgoingPipeline = this.pipeline
-    this._detachPipelineHandlers(outgoingPipeline)
-    this.pipeline = nextPipeline
-    this._startPipelineFade(nextPipeline, 0, 0, 0)
+  if (reusingIosPipeline) {
+    nextPipeline = this.pipeline
+    this._detachPipelineHandlers(nextPipeline)
+    nextPipeline.audio.src = cachedUrl || currentUrl
   } else {
-    if (options.fade) {
-      await this.fadeOut(this.fadeTime)
+    var targetAudio = null
+
+    if (isIos && crossfadeDuration > 0 && this._iosStandbyAudio) {
+      targetAudio = this._iosStandbyAudio
+      this._iosStandbyAudio = null
+      targetAudio.crossOrigin = 'anonymous'
+      targetAudio.preload = 'auto'
+      targetAudio.src = cachedUrl || currentUrl
+    } else if (!this.buffer || this.bufferedFor !== currentUrl || this.buffer.error) {
+      this.setBuffer(cachedUrl, currentUrl)
+      console.info('audio.setBuffer(1):', cachedUrl)
+      targetAudio = this.buffer
+    } else {
+      targetAudio = this.buffer
     }
 
-    this.replacePipeline(nextPipeline)
+    nextPipeline = createPipeline(useDirect ? null : this.getAudioContext(), {
+      direct: useDirect,
+      audio: targetAudio,
+      volume: this.volume,
+      replayGain: this.replayGainFactor(),
+      stereoWidth: this.stereoWidthEnabled
+    })
+
+    if (crossfadeDuration > 0) {
+      outgoingPipeline = this.pipeline
+      this._detachPipelineHandlers(outgoingPipeline)
+      this.pipeline = nextPipeline
+      this._startPipelineFade(nextPipeline, 0, 0, 0)
+    } else {
+      if (options.fade && !isIos) {
+        await this.fadeOut(this.fadeTime)
+      }
+
+      this.replacePipeline(nextPipeline)
+    }
   }
 
   this.setReplayGainMode(this.replayGainMode)
 
   var audio = this.getActivePipeline().audio
+  var coordinator = null
+
+  if (crossfadeDuration > 0 && outgoingPipeline) {
+    coordinator = createCrossfadeCoordinator({
+      durationSec: crossfadeDuration,
+      startFadeIn: function(durationSec) {
+        self._startPipelineFade(nextPipeline, 0, 1, durationSec)
+      },
+      startFadeOut: function(durationSec) {
+        self._startPipelineFade(outgoingPipeline, 1, 0, durationSec)
+      },
+      onComplete: function() {
+        if (self._crossfadeState && self._crossfadeState.outgoingPipeline === outgoingPipeline) {
+          self._crossfadeState = null
+        }
+        if (outgoingPipeline._fadeCancel) {
+          outgoingPipeline._fadeCancel.cancel()
+          outgoingPipeline._fadeCancel = null
+        }
+        self._releasePipeline(outgoingPipeline)
+      }
+    })
+
+    this._crossfadeState = {
+      outgoingPipeline: outgoingPipeline,
+      coordinator: coordinator
+    }
+  }
+
   var stallController = createStallRetryController({
     audio: audio,
     streamUrl: cachedUrl || currentUrl,
@@ -736,6 +881,9 @@ AudioController.prototype.loadTrack = async function(options) {
     self.onplay()
   }
   audio.onplaying = function() {
+    if (coordinator) {
+      coordinator.onIncomingPlaying()
+    }
     stallController.reset()
     self.onplaying()
   }
@@ -745,17 +893,15 @@ AudioController.prototype.loadTrack = async function(options) {
   audio.ontimeupdate = function() {
     self.ontimeupdate(audio.currentTime)
   }
-
-  audio.addEventListener('seeked', function() {
+  audio.onseeked = function() {
     self.onseeked(audio.currentTime)
-  })
-
-  audio.addEventListener('loadedmetadata', function() {
+  }
+  audio.onloadedmetadata = function() {
     var duration = audio.duration
     if (isFinite(duration) && duration > 0) {
       self.ondurationchange(duration)
     }
-  })
+  }
 
   try {
     audio.load()
@@ -764,25 +910,11 @@ AudioController.prototype.loadTrack = async function(options) {
   }
 
   if (crossfadeDuration > 0 && outgoingPipeline) {
-    this._startPipelineFade(outgoingPipeline, 1, 0, crossfadeDuration)
-    var fadeTimer = setTimeout(function() {
-      if (self._crossfadeState && self._crossfadeState.outgoingPipeline === outgoingPipeline) {
-        self._crossfadeState = null
-      }
-      if (outgoingPipeline._fadeCancel) {
-        outgoingPipeline._fadeCancel.cancel()
-        outgoingPipeline._fadeCancel = null
-      }
-      outgoingPipeline.dispose()
-    }, crossfadeDuration * 1000)
-
-    this._crossfadeState = {
-      outgoingPipeline: outgoingPipeline,
-      timerId: fadeTimer
-    }
-
     try {
       await this.play({ fadeInDuration: crossfadeDuration })
+      if (coordinator && !audio.paused && audio.readyState >= 3) {
+        coordinator.onIncomingPlaying()
+      }
     } catch (error) {
       this._cancelCrossfade()
       if (error.name !== 'AbortError') {
@@ -874,6 +1006,8 @@ AudioController.prototype.replacePipeline = function(next) {
  * @returns {void}
  */
 AudioController.prototype.disposePipeline = function(pipeline) {
+  var self = this
+
   this._cancelCrossfade()
 
   if (pipeline._fadeCancel) {
@@ -884,7 +1018,7 @@ AudioController.prototype.disposePipeline = function(pipeline) {
   this._detachPipelineHandlers(pipeline)
 
   setTimeout(function() {
-    pipeline.dispose()
+    self._releasePipeline(pipeline)
   }, 1000)
 }
 
@@ -1019,6 +1153,15 @@ function createPipeline(context, options) {
     }
   }
 
+  if (audio._webAudioPipeline) {
+    var existing = audio._webAudioPipeline
+    existing.volumeNode.gain.value = volume
+    existing.replayGainNode.gain.value = replayGain
+    existing.fadeNode.gain.value = 1
+    existing.stereoWidth.setEnabled(settings.stereoWidth === true)
+    return existing
+  }
+
   var source = context.createMediaElementSource(audio)
   var volumeNode = context.createGain()
   var replayGainNode = context.createGain()
@@ -1059,7 +1202,7 @@ function createPipeline(context, options) {
     }
   }
 
-  return {
+  var webPipeline = {
     audio: audio,
     isDirect: false,
     volumeNode: volumeNode,
@@ -1069,6 +1212,9 @@ function createPipeline(context, options) {
     normalizerNode: normalizerNode,
     dispose: dispose
   }
+
+  audio._webAudioPipeline = webPipeline
+  return webPipeline
 }
 
 // ---------------------------------------------------------------------------
