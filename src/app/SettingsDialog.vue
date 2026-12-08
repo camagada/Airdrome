@@ -504,22 +504,14 @@
         }
 
         var PAGE_SIZE = 500
-        var requests
         var index
-
-        cacheStore.beginImageCacheCollection()
-
-        requests = [api.getArtists()]
-
-        for (index = 0; index < 20; index++) {
-          requests.push(api.getAlbums('a-z', PAGE_SIZE, index * PAGE_SIZE))
-        }
-
-        var responses = await Promise.all(requests)
-        var artists = responses[0]
         var urls = []
         var page
         var i
+
+        cacheStore.beginImageCacheCollection()
+
+        var artists = await api.getArtists()
 
         for (i = 0; i < artists.length; i++) {
           if (artists[i].image) {
@@ -527,8 +519,8 @@
           }
         }
 
-        for (i = 1; i < responses.length; i++) {
-          page = responses[i]
+        for (index = 0; index < 20; index++) {
+          page = await api.getAlbums('a-z', PAGE_SIZE, index * PAGE_SIZE)
 
           for (var j = 0; j < page.length; j++) {
             if (page[j].image) {
@@ -536,7 +528,7 @@
             }
           }
 
-          if (page.length === 0) {
+          if (page.length < PAGE_SIZE) {
             break
           }
         }

@@ -29,7 +29,6 @@ const IMAGE_429_COOLDOWN_MS = 15 * 1000
 const IMAGE_429_MAX_COOLDOWN_MS = 60 * 1000
 const IMAGE_MAX_CONCURRENCY = 3
 const IMAGE_QUEUE_DELAY_MS = 35
-const IMAGE_429_RETRY_DELAY_MS = 600
 // Trimming is checked probabilistically rather than on every write — an
 // exact key-count walk (`cache.keys()`) over up to MAX_IMAGE_ENTRIES items
 // is real work to do on every single image write. Being off by a few dozen
@@ -285,13 +284,6 @@ async function fetchAndUpdateImage(cache, request) {
     }
 
     let res = await fetch(request)
-
-    if (res && res.status === 429) {
-      await new Promise(resolve => setTimeout(resolve, IMAGE_429_RETRY_DELAY_MS))
-      if (Date.now() >= imageCooldownUntil) {
-        res = await fetch(request)
-      }
-    }
 
     if (res && res.status === 429) {
       applyImageCooldown(res)
