@@ -283,7 +283,7 @@ async function fetchAndUpdateImage(cache, request) {
       return null
     }
 
-    let res = await fetch(request)
+    const res = await fetch(request)
 
     if (res && res.status === 429) {
       applyImageCooldown(res)

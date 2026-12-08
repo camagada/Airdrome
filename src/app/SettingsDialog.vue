@@ -511,29 +511,36 @@
 
         cacheStore.beginImageCacheCollection()
 
-        var artists = await api.getArtists()
+        try {
+          var artists = await api.getArtists()
 
-        for (i = 0; i < artists.length; i++) {
-          if (artists[i].image) {
-            urls.push(artists[i].image)
-          }
-        }
-
-        for (index = 0; index < 20; index++) {
-          page = await api.getAlbums('a-z', PAGE_SIZE, index * PAGE_SIZE)
-
-          for (var j = 0; j < page.length; j++) {
-            if (page[j].image) {
-              urls.push(page[j].image)
+          for (i = 0; i < artists.length; i++) {
+            if (artists[i].image) {
+              urls.push(artists[i].image)
             }
           }
 
-          if (page.length < PAGE_SIZE) {
-            break
-          }
-        }
+          for (index = 0; index < 20; index++) {
+            page = await api.getAlbums('a-z', PAGE_SIZE, index * PAGE_SIZE)
 
-        await cacheStore.cacheImages(urls)
+            for (var j = 0; j < page.length; j++) {
+              if (page[j].image) {
+                urls.push(page[j].image)
+              }
+            }
+
+            if (page.length < PAGE_SIZE) {
+              break
+            }
+          }
+
+          await cacheStore.cacheImages(urls)
+        } catch (err) {
+          console.warn('[cache] image collection failed:', err)
+        } finally {
+          cacheStore.isCachingImages = false
+          cacheStore.imageCacheTotal = null
+        }
       }
 
       var isCachingImages = computed(function () {
