@@ -1,10 +1,13 @@
 // Queue.vue
 <template>
-  <div class="main-content playing-page">
+  <div
+    class="main-content playing-page"
+    :class="{ 'is-aurora-playing': isAuroraPlaying }"
+    :style="auroraVars"
+  >
     <div
       v-if="carouselItems.length && currentQueueTrack"
-      class="playing-ambient"
-      :style="ambientStyle"
+      class="stage-ambient"
       aria-hidden="true"
     />
 
@@ -63,27 +66,38 @@
           </button>
 
           <div class="carousel-track">
-            <button
+            <div
               v-for="entry in carouselItems"
               :key="(entry.track.id || 'track') + '-' + entry.index"
-              type="button"
-              class="cover-card"
+              class="album-slot"
               :class="{
                 'is-active': entry.isActive,
                 'is-near': entry.isNear
               }"
-              :aria-label="(entry.track.title || 'Track') + ' (' + (entry.index + 1) + ' of ' + allTracks.length + ')'"
-              :aria-current="entry.isActive ? 'true' : undefined"
-              @click="play(entry.index)"
             >
-              <img
-                :src="entry.track.image || fallbackImage"
-                :alt="entry.track.album || entry.track.title || 'Album cover'"
-                loading="lazy"
-                decoding="async"
+              <div v-if="entry.isActive" class="fx-aurora-wrap" aria-hidden="true">
+                <div class="aurora-spin" />
+              </div>
+              <button
+                type="button"
+                class="cover-card"
+                :class="{
+                  'is-active': entry.isActive,
+                  'is-near': entry.isNear
+                }"
+                :aria-label="(entry.track.title || 'Track') + ' (' + (entry.index + 1) + ' of ' + allTracks.length + ')'"
+                :aria-current="entry.isActive ? 'true' : undefined"
+                @click="play(entry.index)"
               >
-              <span v-if="entry.isActive" class="cover-badge">PLAYING</span>
-            </button>
+                <img
+                  :src="entry.track.image || fallbackImage"
+                  :alt="entry.track.album || entry.track.title || 'Album cover'"
+                  loading="lazy"
+                  decoding="async"
+                >
+                <span v-if="entry.isActive" class="cover-badge">PLAYING</span>
+              </button>
+            </div>
           </div>
 
           <button
@@ -157,9 +171,11 @@
 </template>
 
 <script>
-  import { defineComponent, ref, computed, watch, onActivated } from 'vue'
+  import { defineComponent, ref, computed, watch, onActivated, onDeactivated, onMounted, onBeforeUnmount } from 'vue'
   import { usePlayerStore } from '@/player/store'
   import { buildCoverFlowWindow } from '@/player/coverFlow'
+  import { extractImagePalette, DEFAULT_AURORA_PALETTE } from '@/player/auroraColors'
+  import { auroraState } from '@/player/auroraState'
   import fallbackImage from '@/shared/assets/fallback.svg'
   import TrackList from '@/library/track/TrackList.vue'
   import TrackMenuItem from '@/shared/components/TrackMenuItem.vue'
@@ -217,16 +233,81 @@
         return playerStore.hasNext || playerStore.repeat
       })
 
-      var ambientStyle = computed(function () {
-        var img = currentQueueTrack.value && currentQueueTrack.value.image
+      var isPageVisible = ref(true)
 
-        if (!img) {
-          return {}
-        }
+      var isAuroraPlaying = computed(function () {
+        return isPageVisible.value &&
+          playerStore.isPlaying &&
+          !!currentQueueTrack.value &&
+          carouselItems.value.length > 0
+      })
 
+      var auroraVars = computed(function () {
         return {
-          backgroundImage: "url('" + img + "')"
+          '--c1': auroraState.c1,
+          '--c2': auroraState.c2,
+          '--c3': auroraState.c3,
+          '--fx-opacity': '0.85',
+          '--fx-scale': '1',
+          '--fx-duration': '1.8s',
+          '--fx-play-state': isAuroraPlaying.value ? 'running' : 'paused'
         }
+      })
+
+      var paletteRequestId = 0
+
+      watch(
+        function () {
+          return currentQueueTrack.value && currentQueueTrack.value.image
+        },
+        function (imageUrl) {
+          paletteRequestId += 1
+          var reqId = paletteRequestId
+
+          if (!imageUrl) {
+            auroraState.c1 = DEFAULT_AURORA_PALETTE.c1
+            auroraState.c2 = DEFAULT_AURORA_PALETTE.c2
+            auroraState.c3 = DEFAULT_AURORA_PALETTE.c3
+            return
+          }
+
+          extractImagePalette(imageUrl).then(function (palette) {
+            if (reqId !== paletteRequestId) {
+              return
+            }
+
+            auroraState.c1 = palette.c1
+            auroraState.c2 = palette.c2
+            auroraState.c3 = palette.c3
+          })
+        },
+        { immediate: true }
+      )
+
+      watch(
+        isAuroraPlaying,
+        function (active) {
+          auroraState.active = active
+        },
+        { immediate: true }
+      )
+
+      onMounted(function () {
+        isPageVisible.value = true
+      })
+
+      onActivated(function () {
+        isPageVisible.value = true
+      })
+
+      onDeactivated(function () {
+        isPageVisible.value = false
+        auroraState.active = false
+      })
+
+      onBeforeUnmount(function () {
+        isPageVisible.value = false
+        auroraState.active = false
       })
 
       var carouselCaptionTitle = computed(function () {
@@ -464,7 +545,8 @@
         currentQueueTrack: currentQueueTrack,
         carouselItems: carouselItems,
         canGoNext: canGoNext,
-        ambientStyle: ambientStyle,
+        isAuroraPlaying: isAuroraPlaying,
+        auroraVars: auroraVars,
         carouselCaptionTitle: carouselCaptionTitle,
         carouselCaptionSub: carouselCaptionSub,
         fallbackImage: fallbackImage,
@@ -492,22 +574,48 @@
 <style scoped>
   .playing-page {
     position: relative;
+    overflow: hidden;
   }
 
-  .playing-ambient {
+  .stage-ambient {
     position: absolute;
-    top: 0;
-    left: -16px;
-    right: -16px;
-    height: 300px;
+    inset: 0;
     pointer-events: none;
-    background-size: cover;
-    background-position: center;
-    opacity: 0.22;
-    filter: blur(48px);
-    -webkit-mask-image: linear-gradient(to bottom, black 0%, transparent 100%);
-    mask-image: linear-gradient(to bottom, black 0%, transparent 100%);
+    opacity: 0;
+    transition: opacity 0.45s ease, background 0.6s ease;
     z-index: 0;
+  }
+
+  .playing-page.is-aurora-playing .stage-ambient {
+    opacity: calc(0.75 * var(--fx-opacity, 0.85));
+    background:
+      radial-gradient(ellipse 68% 44% at 50% 18%, var(--c1), transparent 76%),
+      radial-gradient(ellipse 62% 48% at 72% 48%, var(--c2), transparent 78%),
+      radial-gradient(ellipse 58% 46% at 24% 64%, var(--c3), transparent 80%),
+      linear-gradient(
+        to bottom,
+        color-mix(in srgb, var(--c1) 34%, transparent) 0%,
+        color-mix(in srgb, var(--c2) 22%, transparent) 42%,
+        color-mix(in srgb, var(--c3) 12%, transparent) 74%,
+        color-mix(in srgb, var(--c1) 5%, transparent) 100%
+      );
+    filter: blur(44px);
+    -webkit-mask-image: linear-gradient(
+      to bottom,
+      rgba(0, 0, 0, 1) 0%,
+      rgba(0, 0, 0, 0.72) 48%,
+      rgba(0, 0, 0, 0.38) 80%,
+      rgba(0, 0, 0, 0.16) 100%
+    );
+    mask-image: linear-gradient(
+      to bottom,
+      rgba(0, 0, 0, 1) 0%,
+      rgba(0, 0, 0, 0.72) 48%,
+      rgba(0, 0, 0, 0.38) 80%,
+      rgba(0, 0, 0, 0.16) 100%
+    );
+    animation: auroraAmbientBreath var(--fx-duration, 1.8s) ease-in-out infinite alternate;
+    animation-play-state: var(--fx-play-state, running);
   }
 
   .playing-content {
@@ -565,8 +673,56 @@
     align-items: center;
     justify-content: center;
     gap: 14px;
+    overflow: visible;
+    padding: 22px 18px;
+  }
+
+  .album-slot {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .fx-aurora-wrap {
+    position: absolute;
+    inset: -18px;
+    border-radius: 26px;
     overflow: hidden;
-    padding: 10px 6px;
+    filter: blur(16px);
+    opacity: 0;
+    pointer-events: none;
+    z-index: 1;
+    transition: opacity 0.45s ease;
+  }
+
+  .playing-page.is-aurora-playing .album-slot.is-active .fx-aurora-wrap {
+    opacity: calc(0.9 * var(--fx-opacity, 0.85));
+  }
+
+  .aurora-spin {
+    position: absolute;
+    inset: -45%;
+    background: conic-gradient(from 0deg, var(--c1), var(--c2), var(--c3), transparent 65%, var(--c1));
+    animation: auroraSpinSlow calc(var(--fx-duration, 1.8s) * 2.4) linear infinite;
+    animation-play-state: var(--fx-play-state, running);
+    will-change: transform;
+  }
+
+  .playing-page.is-aurora-playing .cover-card.is-active {
+    border-color: rgba(255, 255, 255, 0.38);
+    box-shadow: 0 0 28px rgba(0, 0, 0, 0.85);
+  }
+
+  @keyframes auroraSpinSlow {
+    0% { transform: rotate(0deg); }
+    100% { transform: rotate(360deg); }
+  }
+
+  @keyframes auroraAmbientBreath {
+    0% { transform: scale(0.98); }
+    100% { transform: scale(1.05); }
   }
 
   .cover-card {

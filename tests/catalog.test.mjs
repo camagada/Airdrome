@@ -68,6 +68,10 @@ import {
 } from '../src/player/crossfade.js'
 import { createCoverArtQueue } from '../src/shared/coverQueue.js'
 import {
+  extractPaletteFromPixels,
+  DEFAULT_AURORA_PALETTE
+} from '../src/player/auroraColors.js'
+import {
   setCoverOverride,
   getCoverOverride,
   removeCoverOverride,
@@ -1300,4 +1304,28 @@ test('createCoverArtQueue caps concurrency, deduplicates in-flight URLs and retr
   assert.equal(fetchCalls, 2) // 1 initial 429 + 1 retry
   assert.equal(sharedResults[0].status, 200)
   assert.equal(sharedResults[1].status, 200)
+})
+
+test('extractPaletteFromPixels extracts vibrant colors and falls back safely', function() {
+  assert.deepEqual(extractPaletteFromPixels(null), DEFAULT_AURORA_PALETTE)
+  assert.deepEqual(extractPaletteFromPixels([]), DEFAULT_AURORA_PALETTE)
+
+  // All-black pixels -> fallback palette
+  var blackPixels = new Uint8ClampedArray([0, 0, 0, 255, 5, 5, 5, 255])
+  assert.deepEqual(extractPaletteFromPixels(blackPixels), DEFAULT_AURORA_PALETTE)
+
+  // Distinct vibrant pixels -> extracts 3 hex colors starting with dominant
+  var pixels = new Uint8ClampedArray([
+    0, 220, 255, 255,
+    0, 220, 255, 255,
+    0, 220, 255, 255,
+    240, 60, 150, 255,
+    240, 60, 150, 255,
+    70, 220, 120, 255
+  ])
+  var palette = extractPaletteFromPixels(pixels)
+  assert.match(palette.c1, /^#[0-9a-f]{6}$/)
+  assert.match(palette.c2, /^#[0-9a-f]{6}$/)
+  assert.match(palette.c3, /^#[0-9a-f]{6}$/)
+  assert.notEqual(palette.c1, palette.c2)
 })
