@@ -66,6 +66,7 @@ import {
   createDirectVolumeRamp,
   createCrossfadeCoordinator
 } from '../src/player/crossfade.js'
+import { createCoverArtQueue } from '../src/shared/coverQueue.js'
 import {
   setCoverOverride,
   getCoverOverride,
@@ -1247,4 +1248,56 @@ test('createCrossfadeCoordinator waits for incoming playing event and cancels cl
   assert.deepEqual(cleared, [42])
   timerFn()
   assert.equal(completed, 0)
+})
+
+test('createCoverArtQueue caps concurrency, deduplicates in-flight URLs and retries 429', async function() {
+  var active = 0
+  var maxObserved = 0
+  var fetchCalls = 0
+  var queue = createCoverArtQueue({
+    maxConcurrent: 3,
+    delayMs: 0,
+    maxRetries: 1,
+    baseBackoffMs: 1,
+    sleepFn: function() { return Promise.resolve() }
+  })
+
+  // 1) Fire 8 distinct requests simultaneously -> max concurrent never exceeds 3
+  var tasks = []
+  for (var i = 0; i < 8; i++) {
+    (function(idx) {
+      tasks.push(queue.enqueue('https://navidrome/rest/getCoverArt?id=' + idx, async function() {
+        active += 1
+        if (active > maxObserved) {
+          maxObserved = active
+        }
+        await new Promise(function(resolve) { setTimeout(resolve, 10) })
+        active -= 1
+        return { ok: true, status: 200, id: idx }
+      }))
+    })(i)
+  }
+
+  var results = await Promise.all(tasks)
+  assert.equal(results.length, 8)
+  assert.ok(maxObserved <= 3, 'Expected maxObserved <= 3, got ' + maxObserved)
+
+  // 2) Duplicate concurrent key shares a single fetch and retries 429 once
+  var sharedResults = await Promise.all([
+    queue.enqueue('https://navidrome/rest/getCoverArt?id=dup', async function() {
+      fetchCalls += 1
+      if (fetchCalls === 1) {
+        return { ok: false, status: 429 }
+      }
+      return { ok: true, status: 200 }
+    }),
+    queue.enqueue('https://navidrome/rest/getCoverArt?id=dup', async function() {
+      fetchCalls += 1
+      return { ok: true, status: 200 }
+    })
+  ])
+
+  assert.equal(fetchCalls, 2) // 1 initial 429 + 1 retry
+  assert.equal(sharedResults[0].status, 200)
+  assert.equal(sharedResults[1].status, 200)
 })

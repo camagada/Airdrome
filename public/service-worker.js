@@ -27,6 +27,9 @@ const MAX_IMAGE_ENTRIES = 10000
 const IMAGE_REVALIDATE_TTL_MS = 7 * 24 * 60 * 60 * 1000
 const IMAGE_429_COOLDOWN_MS = 15 * 1000
 const IMAGE_429_MAX_COOLDOWN_MS = 60 * 1000
+const IMAGE_MAX_CONCURRENCY = 3
+const IMAGE_QUEUE_DELAY_MS = 35
+const IMAGE_429_RETRY_DELAY_MS = 600
 // Trimming is checked probabilistically rather than on every write — an
 // exact key-count walk (`cache.keys()`) over up to MAX_IMAGE_ENTRIES items
 // is real work to do on every single image write. Being off by a few dozen
@@ -35,6 +38,9 @@ const IMAGE_429_MAX_COOLDOWN_MS = 60 * 1000
 const TRIM_CHECK_PROBABILITY = 1 / 20
 
 const imageLastChecked = new Map()
+const inFlightImageFetches = new Map()
+const imageFetchQueue = []
+let activeImageFetches = 0
 let imageCooldownUntil = 0
 
 // ─── App shell ────────────────────────────────────────────────────────────────
@@ -235,23 +241,75 @@ function applyImageCooldown(response) {
   imageCooldownUntil = Math.max(imageCooldownUntil, Date.now() + delayMs)
 }
 
+function pumpImageQueue() {
+  while (activeImageFetches < IMAGE_MAX_CONCURRENCY && imageFetchQueue.length > 0) {
+    const task = imageFetchQueue.shift()
+    activeImageFetches += 1
+
+    task.run()
+      .then(task.resolve, task.reject)
+      .finally(() => {
+        activeImageFetches -= 1
+        pumpImageQueue()
+      })
+  }
+}
+
+function enqueueImageFetch(url, fn) {
+  if (inFlightImageFetches.has(url)) {
+    return inFlightImageFetches.get(url)
+  }
+
+  const promise = new Promise((resolve, reject) => {
+    imageFetchQueue.push({ run: fn, resolve, reject })
+    pumpImageQueue()
+  })
+
+  inFlightImageFetches.set(url, promise)
+  promise.then(
+    () => { inFlightImageFetches.delete(url) },
+    () => { inFlightImageFetches.delete(url) }
+  )
+
+  return promise
+}
+
 async function fetchAndUpdateImage(cache, request) {
   if (Date.now() < imageCooldownUntil) {
     return null
   }
 
-  const response = await fetch(request)
+  const response = await enqueueImageFetch(request.url, async () => {
+    if (Date.now() < imageCooldownUntil) {
+      return null
+    }
 
-  if (response && response.status === 429) {
-    applyImageCooldown(response)
-    return response
-  }
+    let res = await fetch(request)
 
-  if (response && response.ok) {
-    imageLastChecked.set(request.url, Date.now())
-    await cache.put(request, response.clone())
-    maybeTrimCache(IMAGE_CACHE, MAX_IMAGE_ENTRIES)
-  }
+    if (res && res.status === 429) {
+      await new Promise(resolve => setTimeout(resolve, IMAGE_429_RETRY_DELAY_MS))
+      if (Date.now() >= imageCooldownUntil) {
+        res = await fetch(request)
+      }
+    }
+
+    if (res && res.status === 429) {
+      applyImageCooldown(res)
+      return res
+    }
+
+    if (res && res.ok) {
+      imageLastChecked.set(request.url, Date.now())
+      await cache.put(request, res.clone())
+      maybeTrimCache(IMAGE_CACHE, MAX_IMAGE_ENTRIES)
+    }
+
+    if (IMAGE_QUEUE_DELAY_MS > 0 && imageFetchQueue.length > 0) {
+      await new Promise(resolve => setTimeout(resolve, IMAGE_QUEUE_DELAY_MS))
+    }
+
+    return res
+  })
 
   return response
 }
@@ -283,7 +341,7 @@ async function imageStrategy(request) {
     const response = await fetchAndUpdateImage(cache, request)
 
     if (response) {
-      return response
+      return response.clone ? response.clone() : response
     }
 
     return new Response('', { status: 429 })
