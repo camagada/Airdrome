@@ -350,29 +350,6 @@
         var selected = currentColor.value === color.value
         var border = selected ? '2px solid var(--theme-text)' : '1px solid var(--theme-border-strong)'
 
-        var connectDeviceNameInput = ref(connectState.deviceName)
-
-        watch(
-          function () {
-            return connectState.deviceName
-          },
-          function (nextName) {
-            connectDeviceNameInput.value = nextName
-          }
-        )
-
-        function toggleConnectEnabled() {
-          connectClient.setEnabled(!connectState.enabled)
-        }
-
-        function toggleConnectAllowRemote() {
-          connectClient.setAllowRemote(!connectState.allowRemote)
-        }
-
-        function saveConnectDeviceName() {
-          connectClient.setDeviceName(connectDeviceNameInput.value)
-        }
-
         return {
           backgroundColor: color.value,
           border: border,

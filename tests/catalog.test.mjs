@@ -1,7 +1,5 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import net from 'node:net'
-import crypto from 'node:crypto'
 
 import {
   extractGenreKeys,
@@ -81,8 +79,7 @@ import {
   runPrebufferedSwitch
 } from '../src/player/prebuffer.js'
 import {
-  createConnectRelayServer,
-  decodeWsFrames
+  createConnectRelayServer
 } from '../server/connect-relay.mjs'
 import {
   buildAccountKey,
@@ -1550,27 +1547,6 @@ test('runPrebufferedSwitch buffers before committing, cancels superseded clicks,
   assert.deepEqual(committed, [{ label: 'idle', loadOptions: { fade: true } }])
 })
 
-function maskClientWsFrame(text) {
-  var payload = Buffer.from(text, 'utf8')
-  var mask = crypto.randomBytes(4)
-  var header
-  if (payload.length < 126) {
-    header = Buffer.alloc(2)
-    header[0] = 0x81
-    header[1] = 0x80 | payload.length
-  } else {
-    header = Buffer.alloc(4)
-    header[0] = 0x81
-    header[1] = 0x80 | 126
-    header.writeUInt16BE(payload.length, 2)
-  }
-  var masked = Buffer.alloc(payload.length)
-  for (var i = 0; i < payload.length; i += 1) {
-    masked[i] = payload[i] ^ mask[i % 4]
-  }
-  return Buffer.concat([header, mask, masked])
-}
-
 function connectRawWs(port) {
   return new Promise(function(resolve, reject) {
     var ws = new WebSocket('ws://127.0.0.1:' + port + '/ws/connect')
@@ -1684,6 +1660,38 @@ test('connect-relay isolates accounts, broadcasts devices, routes commands and c
     assert.equal(cmd.fromDeviceId, 'dev-1')
     assert.equal(cmd.action, 'seek')
     assert.deepEqual(cmd.payload, { time: 42 })
+
+    // allowRemote: false blocks commands to dev-2
+    c2.sendJson({
+      type: 'state',
+      accountKey: 'alice@https://music.example',
+      deviceId: 'dev-2',
+      deviceName: 'iPhone',
+      platform: 'ios',
+      allowRemote: false,
+      isPlaying: true
+    })
+    await c1.nextJson()
+    await c2.nextJson()
+    c1.sendJson({
+      type: 'command',
+      targetDeviceId: 'dev-2',
+      action: 'pause'
+    })
+    // Send a ping-pong or small delay and verify c2 receives no command
+    var blockedTimedOut = false
+    await Promise.race([
+      c2.nextJson().then(function() {
+        assert.fail('Command should be blocked when allowRemote is false')
+      }),
+      new Promise(function(resolve) {
+        setTimeout(function() {
+          blockedTimedOut = true
+          resolve()
+        }, 60)
+      })
+    ])
+    assert.equal(blockedTimedOut, true)
 
     // Disconnect c2 -> c1 receives updated devices list with only dev-1
     c2.close()

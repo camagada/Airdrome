@@ -482,13 +482,23 @@ export var usePlayerStore = defineStore('player', {
     },
 
     /** Resume playback. */
-    play: async function() {
+    play: async function(options) {
+      if (!(options && options.localOnly) && activeRemoteDevice.value) {
+        connectClient.sendRemoteCommand('play')
+        return
+      }
+
       await audio.resume()
       await audio.play()
     },
 
     /** Pause playback because the user asked for it. */
-    pause: async function() {
+    pause: async function(options) {
+      if (!(options && options.localOnly) && activeRemoteDevice.value) {
+        connectClient.sendRemoteCommand('pause')
+        return
+      }
+
       this.pauseOrigin = 'user'
       await audio.pause()
     },

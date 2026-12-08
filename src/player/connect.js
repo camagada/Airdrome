@@ -277,9 +277,9 @@ export function createConnectClient(deps) {
     var payload = msg.payload || {}
 
     if (action === 'play') {
-      await storeRef.play()
+      await storeRef.play({ localOnly: true })
     } else if (action === 'pause' || action === 'pauseRemote') {
-      await storeRef.pause()
+      await storeRef.pause({ localOnly: true })
     } else if (action === 'togglePlay' || action === 'playPause') {
       await storeRef.playPause({ localOnly: true })
     } else if (action === 'next') {

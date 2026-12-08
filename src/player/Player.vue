@@ -730,7 +730,7 @@
       )
 
       function onAlbumClick() {
-        var currentTrack = playerStore.track
+        var currentTrack = track.value
 
         if (!currentTrack || !currentTrack.albumId) {
           return
@@ -844,7 +844,7 @@
           var restore = previousVolume.value > 0.05 ? previousVolume.value : 0.8
           playerStore.setVolume(restore)
         } else {
-          previousVolume.value = Number(playerStore.volume || 1)
+          previousVolume.value = activeVolume.value || 1
           playerStore.setVolume(0)
         }
       }
