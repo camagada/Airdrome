@@ -54,6 +54,9 @@
             <IconMusicBrainz />
           </ExternalLink>
           <OverflowMenu direction="up" variant="transparent" class="header-buttons">
+            <TrackMenuItem v-if="artist.trackCount > 0" icon="plus" class="on-top" @click="addToQueue">
+              Queue
+            </TrackMenuItem>
             <TrackMenuItem v-if="artist.trackCount > 0" icon="plus" class="on-top" @click="addToPlaylist">
               Playlist
             </TrackMenuItem>
@@ -268,6 +271,12 @@
         return ids
       }
 
+      function addToQueue() {
+        if (artist.value && artist.value.topTracks && artist.value.topTracks.length) {
+          playerStore.addToQueue(artist.value.topTracks)
+        }
+      }
+
       async function addToPlaylist() {
         if (!artist.value) {
           return
@@ -419,6 +428,7 @@
         RadioNow: RadioNow,
         toggleFavourite: toggleFavourite,
         toggleAlbumSortOrder: toggleAlbumSortOrder,
+        addToQueue: addToQueue,
         addToPlaylist: addToPlaylist,
         addToExistingPlaylist: addToExistingPlaylist,
         createPlaylist: createPlaylist,

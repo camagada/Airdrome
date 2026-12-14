@@ -14,6 +14,10 @@
         <img v-else :src="fallback" decoding="async" alt="Fallback cover">
       </template>
 
+      <div v-if="$slots['right-action']" class="tile-right-action" @click.stop.prevent>
+        <slot name="right-action" />
+      </div>
+
       <div v-if="$slots.actions" class="tile-actions">
         <slot name="actions" />
       </div>
@@ -148,6 +152,35 @@
     opacity: 1;
     transform: translateY(0);
     pointer-events: auto;
+  }
+
+  /* Always-visible corner quick action (works on touch/mobile without hover). */
+  .tile-right-action {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    z-index: 2;
+  }
+
+  .tile-right-action .tile-action {
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    background: rgba(9, 9, 11, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    backdrop-filter: blur(4px);
+  }
+
+  .tile-right-action .tile-action:hover,
+  .tile-right-action .tile-action:focus,
+  .tile-right-action .tile-action:active {
+    background: rgba(9, 9, 11, 0.88);
+    border-color: var(--bs-primary, #63c98a);
+  }
+
+  .tile-right-action .tile-action.is-added {
+    color: var(--bs-primary, #63c98a);
+    border-color: var(--bs-primary, #63c98a);
   }
 
   /* Metadata font for tile captions (title + subtitle) */

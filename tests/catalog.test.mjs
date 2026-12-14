@@ -88,6 +88,11 @@ import {
   connectState
 } from '../src/player/connect.js'
 import {
+  queueAlbumTracks,
+  queueArtistTopTracks,
+  queueSingleTrack
+} from '../src/library/queueActions.js'
+import {
   setCoverOverride,
   getCoverOverride,
   removeCoverOverride,
@@ -1894,4 +1899,58 @@ test('connectClient handles remote commands, remote target mode and playback tra
   assert.deepEqual(storeCalls[1], ['seek', 84, { localOnly: true }])
 
   client.disconnect()
+})
+
+test('queueActions enqueue album tracks, artist topTracks and single tracks safely', async function() {
+  var queued = []
+  var fakePlayerStore = {
+    addToQueue: function(tracks) {
+      queued.push(tracks)
+    }
+  }
+
+  // 1) Album tracks
+  var albumOk = await queueAlbumTracks({
+    id: 'alb-1',
+    getAlbum: async function(id) {
+      return { id: id, tracks: [{ id: 't1' }, { id: 't2' }] }
+    },
+    playerStore: fakePlayerStore
+  })
+  assert.equal(albumOk, true)
+  assert.deepEqual(queued[0], [{ id: 't1' }, { id: 't2' }])
+
+  var albumEmpty = await queueAlbumTracks({
+    id: 'alb-empty',
+    getAlbum: async function() { return { id: 'alb-empty', tracks: [] } },
+    playerStore: fakePlayerStore
+  })
+  assert.equal(albumEmpty, false)
+
+  // 2) Artist top tracks
+  var artistOk = await queueArtistTopTracks({
+    id: 'art-1',
+    getArtistDetails: async function(id) {
+      return { id: id, topTracks: [{ id: 'top-1' }, { id: 'top-2' }] }
+    },
+    playerStore: fakePlayerStore
+  })
+  assert.equal(artistOk, true)
+  assert.deepEqual(queued[1], [{ id: 'top-1' }, { id: 'top-2' }])
+
+  var artistEmpty = await queueArtistTopTracks({
+    id: 'art-empty',
+    getArtistDetails: async function() { return { id: 'art-empty', topTracks: [] } },
+    playerStore: fakePlayerStore
+  })
+  assert.equal(artistEmpty, false)
+
+  // 3) Single track (skips unavailable)
+  assert.equal(queueSingleTrack({ track: { id: 't3' }, playerStore: fakePlayerStore }), true)
+  assert.deepEqual(queued[2], [{ id: 't3' }])
+  assert.equal(
+    queueSingleTrack({ track: { id: 't4', isUnavailable: true }, playerStore: fakePlayerStore }),
+    false
+  )
+  assert.equal(queued.length, 3)
 })

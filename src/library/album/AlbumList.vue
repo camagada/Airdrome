@@ -46,6 +46,14 @@
             {{ entry.item.year }}
           </span>
         </template>
+        <template v-if="showActions" #right-action>
+          <TileActionButton
+            :icon="addedMap[entry.item.id] ? 'check' : 'plus'"
+            :class="{ 'is-added': !!addedMap[entry.item.id] }"
+            label="Add to queue"
+            @click.stop.prevent="addToQueue(entry.item.id)"
+          />
+        </template>
         <!-- Hover Actions -->
         <template v-if="showActions" #actions>
           <TileActionButton icon="play" label="Play" @click.stop="playNow(entry.item.id)" />
@@ -120,6 +128,7 @@
   import { useVirtualWindow } from '@/shared/useVirtualWindow'
   import RowActionsMenu from '@/library/track/RowActionsMenu.vue'
   import EditPlaylistModal from '@/library/playlist/EditPlaylistModal.vue'
+  import { queueAlbumTracks, useQueueFeedback } from '@/library/queueActions'
 
   // Embedded quick-action buttons need enough room to remain usable.
   var MIN_ACTION_TILE_SIZE = 120
@@ -162,6 +171,7 @@
       })
 
       var tilesRef = ref(null)
+      var queueFeedback = useQueueFeedback()
       var virtualWindow = useVirtualWindow({
         getItems: function () {
           return validItems.value
@@ -225,10 +235,14 @@
       }
 
       async function addToQueue(id) {
-        var album = await getAlbum(id)
+        var added = await queueAlbumTracks({
+          id: id,
+          getAlbum: getAlbum,
+          playerStore: playerStore
+        })
 
-        if (album && album.tracks && album.tracks.length) {
-          playerStore.addToQueue(album.tracks)
+        if (added) {
+          queueFeedback.markAdded(id)
         }
       }
 
@@ -421,6 +435,7 @@
         radioNow: radioNow,
         playNext: playNext,
         addToQueue: addToQueue,
+        addedMap: queueFeedback.addedMap,
         toggleFavourite: toggleFavourite,
         dragstart: dragstart,
         isFavourite: isFavourite,

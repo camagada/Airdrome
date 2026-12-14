@@ -28,6 +28,14 @@
         <template #text>
           <strong>{{ entry.item.albumCount }}</strong> albums
         </template>
+        <template v-if="showActions" #right-action>
+          <TileActionButton
+            :icon="addedMap[entry.item.id] ? 'check' : 'plus'"
+            :class="{ 'is-added': !!addedMap[entry.item.id] }"
+            label="Add top tracks to queue"
+            @click.stop.prevent="addToQueue(entry.item.id)"
+          />
+        </template>
         <template v-if="showActions" #actions>
           <TileActionButton icon="random" label="Artist Shuffle" @click.stop="shuffleNow(entry.item.id)" />
           <TileActionButton
@@ -56,6 +64,9 @@
         </TrackMenuItem>
         <TrackMenuItem :icon="favouriteIcon(entry.item.id)" class="on-top" @click.stop="toggleFavourite(entry.item.id)">
           Like
+        </TrackMenuItem>
+        <TrackMenuItem icon="plus" class="on-top" @click="addToQueue(entry.item.id)">
+          Queue
         </TrackMenuItem>
         <TrackMenuItem icon="plus" class="on-top" @click="addToPlaylist(entry.item)">
           Playlist
@@ -87,6 +98,7 @@
   import { useVirtualWindow } from '@/shared/useVirtualWindow'
   import RowActionsMenu from '@/library/track/RowActionsMenu.vue'
   import EditPlaylistModal from '@/library/playlist/EditPlaylistModal.vue'
+  import { queueArtistTopTracks, useQueueFeedback } from '@/library/queueActions'
 
   // Embedded quick-action buttons need enough room to remain usable.
   var MIN_ACTION_TILE_SIZE = 120
@@ -115,6 +127,7 @@
       var api = inject('$api')
       var rowMenu = useRowMenu()
       var tilesRef = ref(null)
+      var queueFeedback = useQueueFeedback()
 
       var virtualWindow = useVirtualWindow({
         getItems: function () {
@@ -168,6 +181,20 @@
 
         if (artist && artist.topTracks && artist.topTracks.length) {
           return await playerStore.playNow(artist.topTracks)
+        }
+      }
+
+      async function addToQueue(id) {
+        var added = await queueArtistTopTracks({
+          id: id,
+          getArtistDetails: function (artistId) {
+            return api.getArtistDetails(artistId)
+          },
+          playerStore: playerStore
+        })
+
+        if (added) {
+          queueFeedback.markAdded(id)
         }
       }
 
@@ -293,6 +320,8 @@
         shuffleNow: shuffleNow,
         radioNow: radioNow,
         playNow: playNow,
+        addToQueue: addToQueue,
+        addedMap: queueFeedback.addedMap,
         showPlaylistModal: showPlaylistModal,
         playlistDraft: playlistDraft,
         addToPlaylist: addToPlaylist,

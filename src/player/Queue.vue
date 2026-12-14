@@ -120,6 +120,7 @@
         :tracks="visibleTracks"
         active-by="index"
         :show-image="true"
+        :show-queue-action="false"
         :index-offset="startIndex"
         :play-strategy="playFromList"
         :selectable="selectedIndexes.length > 0"
