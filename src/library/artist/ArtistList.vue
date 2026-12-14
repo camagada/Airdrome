@@ -28,14 +28,6 @@
         <template #text>
           <strong>{{ entry.item.albumCount }}</strong> albums
         </template>
-        <template v-if="showActions" #right-action>
-          <TileActionButton
-            :icon="addedMap[entry.item.id] ? 'check' : 'plus'"
-            :class="{ 'is-added': !!addedMap[entry.item.id] }"
-            label="Add top tracks to queue"
-            @click.stop.prevent="addToQueue(entry.item.id)"
-          />
-        </template>
         <template v-if="showActions" #actions>
           <TileActionButton icon="random" label="Artist Shuffle" @click.stop="shuffleNow(entry.item.id)" />
           <TileActionButton
@@ -98,7 +90,7 @@
   import { useVirtualWindow } from '@/shared/useVirtualWindow'
   import RowActionsMenu from '@/library/track/RowActionsMenu.vue'
   import EditPlaylistModal from '@/library/playlist/EditPlaylistModal.vue'
-  import { queueArtistTopTracks, useQueueFeedback } from '@/library/queueActions'
+  import { queueArtistTopTracks } from '@/library/queueActions'
 
   // Embedded quick-action buttons need enough room to remain usable.
   var MIN_ACTION_TILE_SIZE = 120
@@ -127,7 +119,6 @@
       var api = inject('$api')
       var rowMenu = useRowMenu()
       var tilesRef = ref(null)
-      var queueFeedback = useQueueFeedback()
 
       var virtualWindow = useVirtualWindow({
         getItems: function () {
@@ -185,17 +176,13 @@
       }
 
       async function addToQueue(id) {
-        var added = await queueArtistTopTracks({
+        await queueArtistTopTracks({
           id: id,
           getArtistDetails: function (artistId) {
             return api.getArtistDetails(artistId)
           },
           playerStore: playerStore
         })
-
-        if (added) {
-          queueFeedback.markAdded(id)
-        }
       }
 
       // "Playlist +": all tracks of the artist (from all their albums),
@@ -321,7 +308,6 @@
         radioNow: radioNow,
         playNow: playNow,
         addToQueue: addToQueue,
-        addedMap: queueFeedback.addedMap,
         showPlaylistModal: showPlaylistModal,
         playlistDraft: playlistDraft,
         addToPlaylist: addToPlaylist,

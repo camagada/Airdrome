@@ -90,7 +90,10 @@ import {
 import {
   queueAlbumTracks,
   queueArtistTopTracks,
-  queueSingleTrack
+  queueSingleTrack,
+  queueSearchAlbums,
+  queueSearchArtists,
+  queueSearchTracks
 } from '../src/library/queueActions.js'
 import {
   setCoverOverride,
@@ -1953,4 +1956,43 @@ test('queueActions enqueue album tracks, artist topTracks and single tracks safe
     false
   )
   assert.equal(queued.length, 3)
+})
+
+test('queueSearch helpers enqueue albums, artist topTracks and tracks for SearchResult headers', async function() {
+  var queued = []
+  var fakePlayerStore = {
+    addToQueue: function(tracks) {
+      queued.push(tracks)
+    }
+  }
+
+  // 1) Search albums header
+  var albumsOk = await queueSearchAlbums({
+    albums: [{ id: 'a1' }, { id: 'a2' }],
+    getAlbumDetails: async function(id) {
+      return { id: id, tracks: [{ id: id + '-t1' }] }
+    },
+    playerStore: fakePlayerStore
+  })
+  assert.equal(albumsOk, true)
+  assert.deepEqual(queued[0], [{ id: 'a1-t1' }, { id: 'a2-t1' }])
+
+  // 2) Search artists header (topTracks)
+  var artistsOk = await queueSearchArtists({
+    artists: [{ id: 'ar1' }, { id: 'ar2' }],
+    getArtistDetails: async function(id) {
+      return { id: id, topTracks: [{ id: id + '-top' }] }
+    },
+    playerStore: fakePlayerStore
+  })
+  assert.equal(artistsOk, true)
+  assert.deepEqual(queued[1], [{ id: 'ar1-top' }, { id: 'ar2-top' }])
+
+  // 3) Search tracks header (skips unavailable)
+  var tracksOk = queueSearchTracks({
+    tracks: [{ id: 'tr1' }, { id: 'tr2', isUnavailable: true }, { id: 'tr3' }],
+    playerStore: fakePlayerStore
+  })
+  assert.equal(tracksOk, true)
+  assert.deepEqual(queued[2], [{ id: 'tr1' }, { id: 'tr3' }])
 })

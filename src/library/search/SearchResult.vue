@@ -15,15 +15,27 @@
             Albums
           </span>
         </div>
-        <b-button
-          v-longpress-tooltip
-          variant="transparent"
-          class="me-2"
-          title="Albums Radio"
-          @click="radioAlbums()"
-        >
-          <Icon icon="radio" />
-        </b-button>
+        <div class="search-header-actions">
+          <b-button
+            v-longpress-tooltip
+            variant="transparent"
+            class="search-queue-btn"
+            :class="{ 'is-added': !!queueAddedMap.albums }"
+            title="Add albums to queue"
+            aria-label="Add albums to queue"
+            @click="queueAlbums()"
+          >
+            <Icon :icon="queueAddedMap.albums ? 'check' : 'plus'" />
+          </b-button>
+          <b-button
+            v-longpress-tooltip
+            variant="transparent"
+            title="Albums Radio"
+            @click="radioAlbums()"
+          >
+            <Icon icon="radio" />
+          </b-button>
+        </div>
       </div>
       <AlbumList :items="result.albums" />
     </div>
@@ -42,15 +54,27 @@
             Artists
           </span>
         </div>
-        <b-button
-          v-longpress-tooltip
-          variant="transparent"
-          class="me-2"
-          title="Artists Radio"
-          @click="radioArtists()"
-        >
-          <Icon icon="radio" />
-        </b-button>
+        <div class="search-header-actions">
+          <b-button
+            v-longpress-tooltip
+            variant="transparent"
+            class="search-queue-btn"
+            :class="{ 'is-added': !!queueAddedMap.artists }"
+            title="Add artist top tracks to queue"
+            aria-label="Add artist top tracks to queue"
+            @click="queueArtists()"
+          >
+            <Icon :icon="queueAddedMap.artists ? 'check' : 'plus'" />
+          </b-button>
+          <b-button
+            v-longpress-tooltip
+            variant="transparent"
+            title="Artists Radio"
+            @click="radioArtists()"
+          >
+            <Icon icon="radio" />
+          </b-button>
+        </div>
       </div>
       <ArtistList :items="result.artists" />
     </div>
@@ -69,16 +93,29 @@
             Tracks
           </span>
         </div>
-        <b-button
-          v-longpress-tooltip
-          variant="transparent"
-          class="me-2"
-          title="Add all tracks to playlist"
-          aria-label="Add all tracks to playlist"
-          @click="openAddToPlaylistModal"
-        >
-          <Icon icon="plus" />
-        </b-button>
+        <div class="search-header-actions">
+          <b-button
+            v-longpress-tooltip
+            variant="transparent"
+            class="search-queue-btn"
+            :class="{ 'is-added': !!queueAddedMap.tracks }"
+            title="Add all tracks to queue"
+            aria-label="Add all tracks to queue"
+            @click="queueTracks()"
+          >
+            <Icon :icon="queueAddedMap.tracks ? 'check' : 'plus'" />
+          </b-button>
+          <b-button
+            v-longpress-tooltip
+            variant="transparent"
+            class="search-playlist-btn"
+            title="Add all tracks to playlist"
+            aria-label="Add all tracks to playlist"
+            @click="openAddToPlaylistModal"
+          >
+            + Playlist
+          </b-button>
+        </div>
       </div>
       <TrackList :tracks="result.tracks" />
     </div>
@@ -108,6 +145,13 @@
   import TrackList from '@/library/track/TrackList.vue'
   import AddTracksToPlaylistModal from '@/library/search/AddTracksToPlaylistModal.vue'
   import { useRadioStore } from '@/player/radio'
+  import { usePlayerStore } from '@/player/store'
+  import {
+    queueSearchAlbums,
+    queueSearchArtists,
+    queueSearchTracks,
+    useQueueFeedback
+  } from '@/library/queueActions'
   import { longPressTooltip } from '@/shared/tooltips'
 
   export default defineComponent({
@@ -132,6 +176,8 @@
     setup: function (props) {
       var api = inject('$api')
       var radio = useRadioStore()
+      var playerStore = usePlayerStore()
+      var queueFeedback = useQueueFeedback()
 
       /** Search results grouped by media type. */
       var result = ref({
@@ -257,6 +303,43 @@
         }
       }
 
+      async function queueAlbums() {
+        var added = await queueSearchAlbums({
+          albums: result.value.albums,
+          getAlbumDetails: function (id) {
+            return api.getAlbumDetails(id)
+          },
+          playerStore: playerStore
+        })
+
+        if (added) {
+          queueFeedback.markAdded('albums')
+        }
+      }
+
+      async function queueArtists() {
+        var added = await queueSearchArtists({
+          artists: result.value.artists,
+          getArtistDetails: function (id) {
+            return api.getArtistDetails(id)
+          },
+          playerStore: playerStore
+        })
+
+        if (added) {
+          queueFeedback.markAdded('artists')
+        }
+      }
+
+      function queueTracks() {
+        if (queueSearchTracks({
+          tracks: result.value.tracks,
+          playerStore: playerStore
+        })) {
+          queueFeedback.markAdded('tracks')
+        }
+      }
+
       function openAddToPlaylistModal() {
         if (!result.value.tracks.length) {
           return
@@ -309,6 +392,10 @@
         loadMore: loadMore,
         radioAlbums: radioAlbums,
         radioArtists: radioArtists,
+        queueAlbums: queueAlbums,
+        queueArtists: queueArtists,
+        queueTracks: queueTracks,
+        queueAddedMap: queueFeedback.addedMap,
         openAddToPlaylistModal: openAddToPlaylistModal,
         onTracksAddedToPlaylist: onTracksAddedToPlaylist,
       }
@@ -317,6 +404,30 @@
 </script>
 
 <style scoped>
+  .search-header-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-right: 0.5rem;
+  }
+
+  .search-queue-btn.is-added {
+    color: var(--bs-primary, #34d399);
+  }
+
+  .search-playlist-btn {
+    font-size: 12px;
+    font-weight: 500;
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--theme-border-strong, rgba(255, 255, 255, 0.16));
+    white-space: nowrap;
+  }
+
+  .search-playlist-btn:hover {
+    border-color: var(--bs-primary, #5b8cff);
+  }
+
   .search-playlist-toast {
     position: fixed;
     bottom: 84px;

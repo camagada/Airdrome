@@ -33,12 +33,11 @@
       </th>
 
       <th class="col-cachestatus" />
-      <th v-if="showQueueAction" class="col-queue-action" />
     </BaseTableHead>
 
     <tbody ref="tbodyRef">
       <tr v-if="topPadding > 0" class="virtual-spacer" aria-hidden="true">
-        <td :colspan="showQueueAction ? 7 : 6" :style="{ height: topPadding + 'px', padding: 0, border: 'none' }" />
+        <td :colspan="6" :style="{ height: topPadding + 'px', padding: 0, border: 'none' }" />
       </tr>
       <tr
         v-for="entry in visibleEntries"
@@ -75,19 +74,6 @@
         <CellAlbum v-if="!noAlbum" :track="entry.item" />
         <CellDuration v-if="!noDuration" :track="entry.item" />
         <CellCacheStatus :track="entry.item" />
-        <td v-if="showQueueAction" class="col-queue-action text-end" @click.stop>
-          <button
-            v-if="!entry.item.isUnavailable"
-            type="button"
-            class="track-queue-btn"
-            :class="{ 'is-added': !!addedMap[rowKey(entry.item, entry.index)] }"
-            aria-label="Add to queue"
-            title="Add to queue"
-            @click.stop.prevent="addToQueue(entry.item, entry.index)"
-          >
-            <Icon :icon="addedMap[rowKey(entry.item, entry.index)] ? 'check' : 'plus'" />
-          </button>
-        </td>
 
         <RowActionsMenu
           :ref="rowMenu.menuRefFor(rowKey(entry.item, entry.index))"
@@ -99,7 +85,7 @@
         </RowActionsMenu>
       </tr>
       <tr v-if="bottomPadding > 0" class="virtual-spacer" aria-hidden="true">
-        <td :colspan="showQueueAction ? 7 : 6" :style="{ height: bottomPadding + 'px', padding: 0, border: 'none' }" />
+        <td :colspan="6" :style="{ height: bottomPadding + 'px', padding: 0, border: 'none' }" />
       </tr>
     </tbody>
   </BaseTable>
@@ -121,7 +107,6 @@
   import CellCacheStatus from '@/library/track/CellCacheStatus.vue'
   import CellTitle from '@/library/track/CellTitle.vue'
   import RowActionsMenu from '@/library/track/RowActionsMenu.vue'
-  import { queueSingleTrack, useQueueFeedback } from '@/library/queueActions'
 
   export default defineComponent({
     components: {
@@ -166,12 +151,6 @@
         type: Function,
         default: null,
       },
-
-      /** Show the quick "+ Add to queue" button on the right of each row. */
-      showQueueAction: {
-        type: Boolean,
-        default: true,
-      },
     },
 
     emits: ['remove-track', 'toggle-select', 'toggle-select-all'],
@@ -182,7 +161,6 @@
       var cacheStore = useCacheStore()
       var rowMenu = useRowMenu()
       var tbodyRef = ref(null)
-      var queueFeedback = useQueueFeedback()
 
       var virtualWindow = useVirtualWindow({
         getItems: function () {
@@ -255,12 +233,6 @@
         return handlePlay(index)
       }
 
-      function addToQueue(track, index) {
-        if (queueSingleTrack({ track: track, playerStore: playerStore })) {
-          queueFeedback.markAdded(rowKey(track, index))
-        }
-      }
-
       function dragstart(item, event) {
         rowMenu.onMouseUp()
 
@@ -309,8 +281,6 @@
         isActive: isActive,
         handlePlay: handlePlay,
         onRowClick: onRowClick,
-        addToQueue: addToQueue,
-        addedMap: queueFeedback.addedMap,
         dragstart: dragstart,
         allSelected: allSelected,
         someSelected: someSelected,
@@ -321,39 +291,3 @@
     },
   })
 </script>
-
-<style scoped>
-  .col-queue-action {
-    width: 36px;
-    padding-left: 0 !important;
-    padding-right: 4px !important;
-  }
-
-  .track-queue-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 28px;
-    height: 28px;
-    padding: 0;
-    border: none;
-    border-radius: 50%;
-    background: transparent;
-    color: var(--theme-text-muted, #a1a1aa);
-    cursor: pointer;
-    transition: color 0.15s ease, background-color 0.15s ease, transform 0.1s ease;
-  }
-
-  .track-queue-btn:hover {
-    color: var(--bs-primary, #63c98a);
-    background: rgba(255, 255, 255, 0.08);
-  }
-
-  .track-queue-btn:active {
-    transform: scale(0.92);
-  }
-
-  .track-queue-btn.is-added {
-    color: var(--bs-primary, #63c98a);
-  }
-</style>
