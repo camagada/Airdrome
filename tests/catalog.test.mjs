@@ -27,7 +27,10 @@ import {
   computeBackoffMs,
   shouldRevalidateCachedImage,
   DEFAULT_IMAGE_REVALIDATE_TTL_MS,
-  withCacheBuster
+  withCacheBuster,
+  isCacheTooLargeError,
+  safeCacheKeys,
+  collectPresentUrlsViaMatch
 } from '../src/shared/cacheHelpers.js'
 import { parseEnvFile } from '../scripts/sync-catalog.mjs'
 import {
@@ -2147,4 +2150,39 @@ test('groupAlbumsByYear sorts years descending, groups same-year albums, and put
       { key: 'unknown', label: 'Unknown year', ids: ['a2', 'a6', 'a7'] }
     ]
   )
+})
+
+test('safeCacheKeys and collectPresentUrlsViaMatch handle AbortError Operation too large', async function() {
+  var abortErr = new Error("Failed to execute 'keys' on 'Cache': Operation too large.")
+  abortErr.name = 'AbortError'
+
+  assert.equal(isCacheTooLargeError(abortErr), true)
+  assert.equal(isCacheTooLargeError(new Error('Other')), false)
+
+  var oversizedCache = {
+    keys: async function() {
+      throw abortErr
+    },
+    match: async function(url) {
+      return url === 'https://example.com/cached.mp3' ? { ok: true } : undefined
+    }
+  }
+
+  var keysResult = await safeCacheKeys(oversizedCache)
+  assert.equal(keysResult, null)
+
+  var present = await collectPresentUrlsViaMatch(oversizedCache, [
+    'https://example.com/cached.mp3',
+    'https://example.com/missing.mp3'
+  ])
+  assert.equal(present.has('https://example.com/cached.mp3'), true)
+  assert.equal(present.has('https://example.com/missing.mp3'), false)
+
+  var healthyCache = {
+    keys: async function() {
+      return [{ url: 'https://example.com/1' }]
+    }
+  }
+  var healthyKeys = await safeCacheKeys(healthyCache)
+  assert.equal(healthyKeys.length, 1)
 })

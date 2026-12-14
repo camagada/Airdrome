@@ -6,7 +6,11 @@
 
 import { defineStore } from 'pinia'
 import { sleep } from '@/shared/utils'
-import { computeBackoffMs } from '@/shared/cacheHelpers'
+import {
+  computeBackoffMs,
+  safeCacheKeys,
+  collectPresentUrlsViaMatch
+} from '@/shared/cacheHelpers'
 
 var CACHE_NAME = 'audio-cache-v1'
 
@@ -667,11 +671,18 @@ export var useCacheStore = defineStore('albumCache', {
           var entries = results[0]
           var cache = results[1]
 
-          var cacheKeys = await cache.keys()
-          var cacheKeyUrls = new Set()
+          var cacheKeys = await safeCacheKeys(cache)
+          var cacheKeyUrls
 
-          for (var m = 0; m < cacheKeys.length; m++) {
-            cacheKeyUrls.add(cacheKeys[m].url)
+          if (cacheKeys !== null) {
+            cacheKeyUrls = new Set()
+            for (var m = 0; m < cacheKeys.length; m++) {
+              cacheKeyUrls.add(cacheKeys[m].url)
+            }
+          } else {
+            // Fallback when cache.keys() throws AbortError ("Operation too large").
+            var entryUrls = entries.map(function(e) { return e.url })
+            cacheKeyUrls = await collectPresentUrlsViaMatch(cache, entryUrls)
           }
 
           self.cachedUrls.clear()
@@ -1043,8 +1054,8 @@ export var useCacheStore = defineStore('albumCache', {
     getImageCachedCount: async function() {
       try {
         var cache = await caches.open(IMAGE_CACHE_NAME)
-        var keys = await cache.keys()
-        return keys.length
+        var keys = await safeCacheKeys(cache)
+        return keys ? keys.length : 0
       } catch (error) {
         return 0
       }
@@ -1105,7 +1116,11 @@ export var useCacheStore = defineStore('albumCache', {
             continue
           }
 
-          var keys = await cache.keys()
+          var keys = await safeCacheKeys(cache)
+
+          if (!keys) {
+            continue
+          }
 
           for (var k = 0; k < keys.length; k++) {
             var req = keys[k]

@@ -23,7 +23,7 @@ const OFFLINE_IMAGE_CACHE = 'images-offline-v1'
 // would show up as "cached" in the UI. One owner for audio persistence.
 
 // Limits
-const MAX_IMAGE_ENTRIES = 10000
+const MAX_IMAGE_ENTRIES = 2500
 const IMAGE_REVALIDATE_TTL_MS = 7 * 24 * 60 * 60 * 1000
 const IMAGE_429_COOLDOWN_MS = 15 * 1000
 const IMAGE_429_MAX_COOLDOWN_MS = 60 * 1000
@@ -293,7 +293,7 @@ async function fetchAndUpdateImage(cache, request) {
     if (res && res.ok) {
       imageLastChecked.set(request.url, Date.now())
       await cache.put(request, res.clone())
-      maybeTrimCache(IMAGE_CACHE, MAX_IMAGE_ENTRIES)
+      maybeTrimCache(IMAGE_CACHE, MAX_IMAGE_ENTRIES).catch(() => {})
     }
 
     if (IMAGE_QUEUE_DELAY_MS > 0 && imageFetchQueue.length > 0) {
@@ -416,15 +416,28 @@ async function maybeTrimCache(cacheName, maxEntries) {
 
   if (Math.random() > TRIM_CHECK_PROBABILITY) return
 
-  const cache = await caches.open(cacheName)
-  const keys  = await cache.keys()
+  try {
+    const cache = await caches.open(cacheName)
+    const keys  = await cache.keys()
 
-  if (keys.length <= maxEntries) return
+    if (keys.length <= maxEntries) return
 
-  const deleteCount = keys.length - maxEntries
+    const deleteCount = keys.length - maxEntries
 
-  for (let i = 0; i < deleteCount; i++) {
-    await cache.delete(keys[i])
+    for (let i = 0; i < deleteCount; i++) {
+      await cache.delete(keys[i])
+    }
+  } catch (err) {
+    // Chromium throws AbortError ("Operation too large") when cache.keys()
+    // exceeds its IPC buffer on an oversized CacheStorage bucket. Reset the
+    // opportunistic runtime image cache so it recovers cleanly without
+    // leaking an Uncaught (in promise) rejection.
+    if (err && (err.name === 'AbortError' || /operation too large/i.test(String(err.message || '')))) {
+      await caches.delete(cacheName).catch(() => {})
+      if (cacheName === IMAGE_CACHE) {
+        imageLastChecked.clear()
+      }
+    }
   }
 
 }

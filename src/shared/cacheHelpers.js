@@ -118,3 +118,82 @@ export function withCacheBuster(url, timestamp) {
 
   return clean + (clean.indexOf('?') === -1 ? '?' : '&') + '_cb=' + ts
 }
+
+/**
+ * Return true when an error is Chromium's CacheStorage `AbortError: Operation too large`.
+ *
+ * @param {any} error
+ * @returns {boolean}
+ */
+export function isCacheTooLargeError(error) {
+  if (!error) {
+    return false
+  }
+
+  if (error.name === 'AbortError') {
+    return true
+  }
+
+  return /operation too large/i.test(String(error.message || ''))
+}
+
+/**
+ * Safely call `cache.keys(...)`, returning `null` instead of rejecting when
+ * the cache is too large (`AbortError: Operation too large`) or fails.
+ *
+ * @param {Cache} cache
+ * @param {Request|string} [request]
+ * @param {CacheQueryOptions} [options]
+ * @returns {Promise<Request[]|null>}
+ */
+export async function safeCacheKeys(cache, request, options) {
+  if (!cache || typeof cache.keys !== 'function') {
+    return []
+  }
+
+  try {
+    if (request !== undefined) {
+      return await cache.keys(request, options)
+    }
+    return await cache.keys()
+  } catch (error) {
+    if (!isCacheTooLargeError(error)) {
+      console.warn('[cache] cache.keys() failed', error)
+    }
+    return null
+  }
+}
+
+/**
+ * Fallback membership check using O(1) `cache.match(url)` lookups when
+ * `cache.keys()` fails on an oversized CacheStorage bucket.
+ *
+ * @param {Cache} cache
+ * @param {string[]} urls
+ * @returns {Promise<Set<string>>}
+ */
+export async function collectPresentUrlsViaMatch(cache, urls) {
+  var present = new Set()
+
+  if (!cache || typeof cache.match !== 'function' || !Array.isArray(urls)) {
+    return present
+  }
+
+  for (var i = 0; i < urls.length; i++) {
+    var url = urls[i]
+    if (!url) {
+      continue
+    }
+
+    try {
+      var hit = await cache.match(url)
+      if (hit) {
+        present.add(url)
+      }
+    } catch (error) {
+      // Ignore per-entry match errors
+    }
+  }
+
+  return present
+}
