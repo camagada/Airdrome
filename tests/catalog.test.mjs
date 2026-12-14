@@ -95,6 +95,7 @@ import {
   queueSearchArtists,
   queueSearchTracks
 } from '../src/library/queueActions.js'
+import { shuffleUpcomingQueue } from '../src/shared/utils.js'
 import {
   setCoverOverride,
   getCoverOverride,
@@ -2022,4 +2023,37 @@ test('queueSearch helpers enqueue albums, artist topTracks and tracks for Search
     },
     playerStore: fakePlayerStore
   }), false)
+})
+
+test('shuffleUpcomingQueue preserves played and current tracks and only shuffles upcoming ones', function() {
+  var tracks = [
+    { id: 't0' },
+    { id: 't1' },
+    { id: 't2' },
+    { id: 't3' },
+    { id: 't4' },
+    { id: 't5' }
+  ]
+
+  // Mid-queue: indices 0, 1 (played) and 2 (current) stay identical; 3..5 are shuffled
+  var res = shuffleUpcomingQueue(tracks, 2)
+  assert.deepEqual(res.slice(0, 3), [{ id: 't0' }, { id: 't1' }, { id: 't2' }])
+  assert.deepEqual(
+    res.slice(3).map(function(t) { return t.id }).sort(),
+    ['t3', 't4', 't5']
+  )
+
+  // Empty queue
+  assert.deepEqual(shuffleUpcomingQueue([], 0), [])
+
+  // queueIndex === -1: shuffles entire queue without throwing
+  var resNeg = shuffleUpcomingQueue(tracks, -1)
+  assert.deepEqual(
+    resNeg.map(function(t) { return t.id }).sort(),
+    ['t0', 't1', 't2', 't3', 't4', 't5']
+  )
+
+  // queueIndex at last track or beyond: order stays identical
+  assert.deepEqual(shuffleUpcomingQueue(tracks, 5), tracks)
+  assert.deepEqual(shuffleUpcomingQueue([{ id: 'only' }], 0), [{ id: 'only' }])
 })

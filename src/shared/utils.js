@@ -75,6 +75,34 @@ export function shuffled(list, moveFirst) {
 }
 
 /**
+ * Shuffle only the upcoming tracks after `queueIndex`, preserving played
+ * tracks (`0..queueIndex - 1`) and the current track (`queueIndex`) in place.
+ *
+ * @template T
+ * @param {T[]} queue
+ * @param {number} queueIndex
+ * @returns {T[]}
+ */
+export function shuffleUpcomingQueue(queue, queueIndex) {
+  if (!Array.isArray(queue) || queue.length === 0) {
+    return []
+  }
+
+  if (queueIndex < 0) {
+    return shuffled(queue)
+  }
+
+  if (queueIndex >= queue.length - 1) {
+    return queue.slice()
+  }
+
+  var head = queue.slice(0, queueIndex + 1)
+  var tail = shuffled(queue.slice(queueIndex + 1))
+
+  return head.concat(tail)
+}
+
+/**
  * Compare two track lists by ID.
  *
  * @param {Track[]} a

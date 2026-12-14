@@ -8,6 +8,7 @@ import { defineStore } from 'pinia'
 import {
   shuffle,
   shuffled,
+  shuffleUpcomingQueue,
   trackListEquals,
   formatArtists,
   sleep
@@ -894,12 +895,14 @@ export var usePlayerStore = defineStore('player', {
       }
     },
 
-    /** Re-shuffle the queue, keeping the current track at index 0. */
+    /** Re-shuffle only upcoming tracks after queueIndex, keeping history and current track intact. */
     shuffleQueue: function() {
-      if (this.queue && this.queue.length > 0) {
-        this.queue = shuffled(this.queue, this.queueIndex)
-        this.queueIndex = 0
+      if (!this.queue || this.queue.length === 0) {
+        return
       }
+
+      this.queue = shuffleUpcomingQueue(this.queue, this.queueIndex)
+      this.saveQueue()
     },
 
     /** Cycle through ReplayGain modes and persist the choice. */
