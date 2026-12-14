@@ -1995,4 +1995,31 @@ test('queueSearch helpers enqueue albums, artist topTracks and tracks for Search
   })
   assert.equal(tracksOk, true)
   assert.deepEqual(queued[2], [{ id: 'tr1' }, { id: 'tr3' }])
+
+  // 4) Empty lists and partial/total failures are isolated
+  assert.equal(await queueSearchAlbums({
+    albums: [],
+    getAlbumDetails: async function() { throw new Error('should not run') },
+    playerStore: fakePlayerStore
+  }), false)
+
+  assert.equal(await queueSearchAlbums({
+    albums: [{ id: 'ok' }, { id: 'fail' }],
+    getAlbumDetails: async function(id) {
+      if (id === 'fail') {
+        throw new Error('network')
+      }
+      return { id: id, tracks: [{ id: 'ok-t1' }] }
+    },
+    playerStore: fakePlayerStore
+  }), true)
+  assert.deepEqual(queued[3], [{ id: 'ok-t1' }])
+
+  assert.equal(await queueSearchArtists({
+    artists: [{ id: 'fail-all' }],
+    getArtistDetails: async function() {
+      throw new Error('network')
+    },
+    playerStore: fakePlayerStore
+  }), false)
 })

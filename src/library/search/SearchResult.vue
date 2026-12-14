@@ -21,6 +21,7 @@
             variant="transparent"
             class="search-queue-btn"
             :class="{ 'is-added': !!queueAddedMap.albums }"
+            :disabled="queueInFlight.albums"
             title="Add albums to queue"
             aria-label="Add albums to queue"
             @click="queueAlbums()"
@@ -60,6 +61,7 @@
             variant="transparent"
             class="search-queue-btn"
             :class="{ 'is-added': !!queueAddedMap.artists }"
+            :disabled="queueInFlight.artists"
             title="Add artist top tracks to queue"
             aria-label="Add artist top tracks to queue"
             @click="queueArtists()"
@@ -139,7 +141,7 @@
   </div>
 </template>
 <script>
-  import { defineComponent, inject, ref, computed, watch, onBeforeUnmount } from 'vue'
+  import { defineComponent, inject, ref, reactive, computed, watch, onBeforeUnmount } from 'vue'
   import AlbumList from '@/library/album/AlbumList.vue'
   import ArtistList from '@/library/artist/ArtistList.vue'
   import TrackList from '@/library/track/TrackList.vue'
@@ -178,6 +180,10 @@
       var radio = useRadioStore()
       var playerStore = usePlayerStore()
       var queueFeedback = useQueueFeedback()
+      var queueInFlight = reactive({
+        albums: false,
+        artists: false,
+      })
 
       /** Search results grouped by media type. */
       var result = ref({
@@ -304,30 +310,52 @@
       }
 
       async function queueAlbums() {
-        var added = await queueSearchAlbums({
-          albums: result.value.albums,
-          getAlbumDetails: function (id) {
-            return api.getAlbumDetails(id)
-          },
-          playerStore: playerStore
-        })
+        if (queueInFlight.albums) {
+          return
+        }
 
-        if (added) {
-          queueFeedback.markAdded('albums')
+        queueInFlight.albums = true
+        try {
+          var added = await queueSearchAlbums({
+            albums: result.value.albums,
+            getAlbumDetails: function (id) {
+              return api.getAlbumDetails(id)
+            },
+            playerStore: playerStore
+          })
+
+          if (added) {
+            queueFeedback.markAdded('albums')
+          }
+        } catch (error) {
+          console.warn('[SearchResult] Failed to queue albums', error)
+        } finally {
+          queueInFlight.albums = false
         }
       }
 
       async function queueArtists() {
-        var added = await queueSearchArtists({
-          artists: result.value.artists,
-          getArtistDetails: function (id) {
-            return api.getArtistDetails(id)
-          },
-          playerStore: playerStore
-        })
+        if (queueInFlight.artists) {
+          return
+        }
 
-        if (added) {
-          queueFeedback.markAdded('artists')
+        queueInFlight.artists = true
+        try {
+          var added = await queueSearchArtists({
+            artists: result.value.artists,
+            getArtistDetails: function (id) {
+              return api.getArtistDetails(id)
+            },
+            playerStore: playerStore
+          })
+
+          if (added) {
+            queueFeedback.markAdded('artists')
+          }
+        } catch (error) {
+          console.warn('[SearchResult] Failed to queue artists', error)
+        } finally {
+          queueInFlight.artists = false
         }
       }
 
@@ -396,6 +424,7 @@
         queueArtists: queueArtists,
         queueTracks: queueTracks,
         queueAddedMap: queueFeedback.addedMap,
+        queueInFlight: queueInFlight,
         openAddToPlaylistModal: openAddToPlaylistModal,
         onTracksAddedToPlaylist: onTracksAddedToPlaylist,
       }

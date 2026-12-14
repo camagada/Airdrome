@@ -79,7 +79,12 @@ export async function queueSearchAlbums(options) {
   var tracks = []
 
   for (var i = 0; i < slice.length; i++) {
-    var fullAlbum = await options.getAlbumDetails(slice[i].id)
+    var fullAlbum = null
+    try {
+      fullAlbum = await options.getAlbumDetails(slice[i].id)
+    } catch (error) {
+      fullAlbum = null
+    }
     if (fullAlbum && Array.isArray(fullAlbum.tracks) && fullAlbum.tracks.length > 0) {
       tracks = tracks.concat(fullAlbum.tracks)
     }
@@ -110,7 +115,12 @@ export async function queueSearchArtists(options) {
   var tracks = []
 
   for (var i = 0; i < slice.length; i++) {
-    var fullArtist = await options.getArtistDetails(slice[i].id)
+    var fullArtist = null
+    try {
+      fullArtist = await options.getArtistDetails(slice[i].id)
+    } catch (error) {
+      fullArtist = null
+    }
     if (fullArtist && Array.isArray(fullArtist.topTracks) && fullArtist.topTracks.length > 0) {
       tracks = tracks.concat(fullArtist.topTracks)
     }
