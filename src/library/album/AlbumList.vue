@@ -50,6 +50,12 @@
         <template v-if="showActions" #actions>
           <TileActionButton icon="play" label="Play" @click.stop="playNow(entry.item.id)" />
           <TileActionButton
+            :icon="addedMap[entry.item.id] ? 'check' : 'plus'"
+            :class="{ 'is-added': !!addedMap[entry.item.id] }"
+            label="Add to queue"
+            @click.stop.prevent="addToQueue(entry.item.id)"
+          />
+          <TileActionButton
             :icon="favouriteIcon(entry.item.id)"
             label="Like"
             @click.stop="toggleFavourite(entry.item.id)"
@@ -120,7 +126,7 @@
   import { useVirtualWindow } from '@/shared/useVirtualWindow'
   import RowActionsMenu from '@/library/track/RowActionsMenu.vue'
   import EditPlaylistModal from '@/library/playlist/EditPlaylistModal.vue'
-  import { queueAlbumTracks } from '@/library/queueActions'
+  import { queueAlbumTracks, useQueueFeedback } from '@/library/queueActions'
 
   // Embedded quick-action buttons need enough room to remain usable.
   var MIN_ACTION_TILE_SIZE = 120
@@ -163,6 +169,7 @@
       })
 
       var tilesRef = ref(null)
+      var queueFeedback = useQueueFeedback()
       var virtualWindow = useVirtualWindow({
         getItems: function () {
           return validItems.value
@@ -226,11 +233,19 @@
       }
 
       async function addToQueue(id) {
-        await queueAlbumTracks({
-          id: id,
-          getAlbum: getAlbum,
-          playerStore: playerStore
-        })
+        try {
+          var added = await queueAlbumTracks({
+            id: id,
+            getAlbum: getAlbum,
+            playerStore: playerStore
+          })
+
+          if (added) {
+            queueFeedback.markAdded(id)
+          }
+        } catch (error) {
+          console.warn('[AlbumList] Failed to add album to queue', error)
+        }
       }
 
       async function toggleFavourite(id) {
@@ -422,6 +437,7 @@
         radioNow: radioNow,
         playNext: playNext,
         addToQueue: addToQueue,
+        addedMap: queueFeedback.addedMap,
         toggleFavourite: toggleFavourite,
         dragstart: dragstart,
         isFavourite: isFavourite,

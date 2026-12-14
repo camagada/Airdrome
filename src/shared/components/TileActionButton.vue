@@ -63,6 +63,10 @@
     transform: scale(1.1);
   }
 
+  .tile-action.is-added {
+    color: var(--bs-primary);
+  }
+
   /* Icon.vue may render an <i> (icon font) or an inline <svg> -
      cover both so sizing/color/centering are consistent. */
   .tile-action :deep(svg),

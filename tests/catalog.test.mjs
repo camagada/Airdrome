@@ -93,7 +93,8 @@ import {
   queueSingleTrack,
   queueSearchAlbums,
   queueSearchArtists,
-  queueSearchTracks
+  queueSearchTracks,
+  useQueueFeedback
 } from '../src/library/queueActions.js'
 import { shuffleUpcomingQueue } from '../src/shared/utils.js'
 import {
@@ -2106,4 +2107,17 @@ test('computeVirtualRange handles > 200 tracks scrolling past 200 and back to in
   assert.equal(backToTop.startIndex, 0)
   assert.equal(backToTop.topPadding, 0)
   assert.ok(backToTop.endIndex > 0)
+})
+
+test('useQueueFeedback marks item added and clears after TTL', async function() {
+  var feedback = useQueueFeedback(25)
+  assert.equal(feedback.addedMap['alb-1'], undefined)
+
+  feedback.markAdded('alb-1')
+  assert.equal(feedback.addedMap['alb-1'], true)
+
+  await new Promise(function(resolve) {
+    setTimeout(resolve, 45)
+  })
+  assert.equal(feedback.addedMap['alb-1'], undefined)
 })
