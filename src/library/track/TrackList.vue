@@ -41,7 +41,7 @@
       </tr>
       <tr
         v-for="entry in visibleEntries"
-        :key="entry.item.id || entry.index"
+        :key="(entry.item.id != null ? entry.item.id : 'track') + '-' + entry.index"
         :class="{ active: isActive(entry.item, entry.index) }"
         draggable="true"
         @dragstart="dragstart(entry.item, $event)"

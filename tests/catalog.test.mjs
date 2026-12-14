@@ -2057,3 +2057,53 @@ test('shuffleUpcomingQueue preserves played and current tracks and only shuffles
   assert.deepEqual(shuffleUpcomingQueue(tracks, 5), tracks)
   assert.deepEqual(shuffleUpcomingQueue([{ id: 'only' }], 0), [{ id: 'only' }])
 })
+
+test('computeVirtualRange handles > 200 tracks scrolling past 200 and back to index 0', function() {
+  var total = 260
+  var rowHeight = 48
+  var viewportHeight = 600
+  var containerTop = 300
+
+  // Scroll near track 195 (195 * 48 = 9360)
+  var near195 = computeVirtualRange({
+    totalItems: total,
+    columns: 1,
+    rowHeight: rowHeight,
+    containerTopDocument: containerTop,
+    scrollY: containerTop + 195 * rowHeight,
+    viewportHeight: viewportHeight,
+    overscanRows: 8,
+    threshold: 60
+  })
+  assert.equal(near195.startIndex, 187)
+  assert.ok(near195.endIndex > 200)
+
+  // Scroll past 220 (must advance, not stay stuck at 190-200)
+  var near230 = computeVirtualRange({
+    totalItems: total,
+    columns: 1,
+    rowHeight: rowHeight,
+    containerTopDocument: containerTop,
+    scrollY: containerTop + 230 * rowHeight,
+    viewportHeight: viewportHeight,
+    overscanRows: 8,
+    threshold: 60
+  })
+  assert.equal(near230.startIndex, 222)
+  assert.ok(near230.endIndex >= 250)
+
+  // Scroll all the way back to the top -> returns to index 0
+  var backToTop = computeVirtualRange({
+    totalItems: total,
+    columns: 1,
+    rowHeight: rowHeight,
+    containerTopDocument: containerTop,
+    scrollY: 0,
+    viewportHeight: viewportHeight,
+    overscanRows: 8,
+    threshold: 60
+  })
+  assert.equal(backToTop.startIndex, 0)
+  assert.equal(backToTop.topPadding, 0)
+  assert.ok(backToTop.endIndex > 0)
+})

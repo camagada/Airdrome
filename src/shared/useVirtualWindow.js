@@ -40,12 +40,8 @@ export function computeVirtualRange(params) {
   var visibleStartRow = Math.floor(relativeTop / rowHeight)
   var visibleEndRow = Math.ceil((relativeTop + params.viewportHeight) / rowHeight)
 
-  var startRow = Math.max(0, visibleStartRow - overscanRows)
-  var endRow = Math.min(totalRows, visibleEndRow + overscanRows)
-
-  if (endRow < startRow) {
-    endRow = startRow
-  }
+  var startRow = Math.min(totalRows, Math.max(0, visibleStartRow - overscanRows))
+  var endRow = Math.min(totalRows, Math.max(startRow, visibleEndRow + overscanRows))
 
   var startIndex = startRow * columns
   var endIndex = Math.min(totalItems, endRow * columns)
@@ -114,14 +110,17 @@ export function useVirtualWindow(options) {
     containerTop.value = rect.top + window.scrollY
     containerWidth.value = el.clientWidth || rect.width
 
-    // Measure first real child height if present to keep spacers accurate
-    var firstItem = el.querySelector('.tile, tr:not(.virtual-spacer)')
+    // Calibrate rowHeight only at the top of the list so a single wrapped
+    // row mid-scroll never rescales topPadding and causes the window to jump.
+    if (range.value.startIndex === 0) {
+      var firstItem = el.querySelector('.tile, tr:not(.virtual-spacer)')
 
-    if (firstItem) {
-      var h = firstItem.getBoundingClientRect().height
+      if (firstItem) {
+        var h = firstItem.getBoundingClientRect().height
 
-      if (h > 10) {
-        measuredRowHeight.value = options.getTileSize ? h + gridGap : h
+        if (h > 10) {
+          measuredRowHeight.value = options.getTileSize ? h + gridGap : h
+        }
       }
     }
   }

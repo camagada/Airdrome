@@ -116,15 +116,15 @@
       </section>
 
       <TrackList
-        v-if="visibleTracks.length"
-        :tracks="visibleTracks"
+        v-if="allTracks.length"
+        :tracks="allTracks"
         active-by="index"
         :show-image="true"
-        :index-offset="startIndex"
+        :index-offset="0"
         :play-strategy="playFromList"
         :selectable="selectedIndexes.length > 0"
         :selected="selectedIndexes"
-        :selection-total="Math.max(0, allTracks.length - startIndex)"
+        :selection-total="allTracks.length"
         @toggle-select="toggleSelect"
         @toggle-select-all="toggleSelectAll"
       >
@@ -152,11 +152,6 @@
       </TrackList>
 
       <EmptyIndicator v-else />
-      <InfiniteLoader
-        :loading="loading"
-        :has-more="hasMore"
-        @load-more="loadMore"
-      />
     </div>
   </div>
 </template>
@@ -173,9 +168,6 @@
   import ConfirmDialog from '@/shared/components/ConfirmDialog.vue'
   import { longPressTooltip } from '@/shared/tooltips'
 
-  // Number of already-played tracks kept visible above the current one.
-  var HISTORY_SIZE = 2
-
   export default defineComponent({
     components: {
       TrackList: TrackList,
@@ -191,11 +183,6 @@
     setup: function () {
       var playerStore = usePlayerStore()
 
-      var loading = ref(false)
-      var visibleTracks = ref([])
-      var chunkSize = ref(20)
-      var nextIndex = ref(0)
-      var hasMore = ref(true)
       var confirmDialog = ref(null)
       var selectedIndexes = ref([])
 
@@ -297,46 +284,6 @@
         playerStore.next(true)
       }
 
-      // First queue index displayed: at most HISTORY_SIZE tracks before the
-      // current one. Kept fixed so clicking a track never shifts the rows.
-      function computeStartIndex() {
-        return Math.max(0, queueIndex.value - HISTORY_SIZE)
-      }
-
-      var startIndex = ref(computeStartIndex())
-
-      onActivated(function () {
-        startIndex.value = computeStartIndex()
-      })
-
-      watch(queueIndex, function (index) {
-        if (index < startIndex.value) {
-          startIndex.value = computeStartIndex()
-        }
-      })
-
-      function reset() {
-        visibleTracks.value = []
-        nextIndex.value = 0
-        hasMore.value = true
-      }
-
-      function appendNextChunk() {
-        var from = startIndex.value + nextIndex.value
-        var nextChunk = allTracks.value.slice(from, from + chunkSize.value)
-
-        for (var i = 0; i < nextChunk.length; i++) {
-          visibleTracks.value.push(nextChunk[i])
-        }
-
-        nextIndex.value += nextChunk.length
-        hasMore.value = startIndex.value + nextIndex.value < allTracks.value.length
-      }
-
-      function loadMore() {
-        appendNextChunk()
-      }
-
       function play(index) {
         playerStore.setShuffle(false)
 
@@ -348,7 +295,7 @@
       }
 
       function playFromList(index) {
-        return playerStore.playTrackListIndex(startIndex.value + index)
+        return playerStore.playTrackListIndex(index)
       }
 
       function toggleSelect(index) {
@@ -364,7 +311,7 @@
       }
 
       function toggleSelectAll() {
-        var total = Math.max(0, allTracks.value.length - startIndex.value)
+        var total = allTracks.value.length
 
         if (selectedIndexes.value.length >= total) {
           selectedIndexes.value = []
@@ -393,7 +340,7 @@
             return item
           })
 
-        playerStore.removeFromQueue(startIndex.value + index)
+        playerStore.removeFromQueue(index)
       }
 
       async function removeSelected() {
@@ -417,9 +364,7 @@
           return
         }
 
-        var queueIndexes = selectedIndexes.value.map(function (item) {
-          return startIndex.value + item
-        }).sort(function (a, b) {
+        var queueIndexes = selectedIndexes.value.slice().sort(function (a, b) {
           return b - a
         })
 
@@ -429,10 +374,6 @@
           await playerStore.removeFromQueue(queueIndexes[i])
         }
       }
-
-      watch(startIndex, function () {
-        selectedIndexes.value = []
-      })
 
       watch(function () {
         return allTracks.value.length
@@ -461,24 +402,8 @@
         playerStore.shuffleQueue()
       }
 
-      watch(
-        function () {
-          return [allTracks.value, allTracks.value.length, startIndex.value]
-        },
-        function () {
-          reset()
-          appendNextChunk()
-        },
-        { immediate: true }
-      )
-
       return {
         playerStore: playerStore,
-        loading: loading,
-        visibleTracks: visibleTracks,
-        chunkSize: chunkSize,
-        nextIndex: nextIndex,
-        hasMore: hasMore,
         allTracks: allTracks,
         queueIndex: queueIndex,
         currentQueueTrack: currentQueueTrack,
@@ -489,12 +414,8 @@
         fallbackImage: fallbackImage,
         prevCover: prevCover,
         nextCover: nextCover,
-        startIndex: startIndex,
         confirmDialog: confirmDialog,
         selectedIndexes: selectedIndexes,
-        reset: reset,
-        loadMore: loadMore,
-        appendNextChunk: appendNextChunk,
         play: play,
         playFromList: playFromList,
         toggleSelect: toggleSelect,
