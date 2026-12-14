@@ -94,6 +94,7 @@ import {
   queueSearchAlbums,
   queueSearchArtists,
   queueSearchTracks,
+  groupAlbumsByYear,
   useQueueFeedback
 } from '../src/library/queueActions.js'
 import { shuffleUpcomingQueue } from '../src/shared/utils.js'
@@ -2120,4 +2121,30 @@ test('useQueueFeedback marks item added and clears after TTL', async function() 
     setTimeout(resolve, 45)
   })
   assert.equal(feedback.addedMap['alb-1'], undefined)
+})
+
+test('groupAlbumsByYear sorts years descending, groups same-year albums, and puts unknown last', function() {
+  assert.deepEqual(groupAlbumsByYear([]), [])
+  assert.deepEqual(groupAlbumsByYear(null), [])
+
+  var groups = groupAlbumsByYear([
+    { id: 'a1', name: 'Old', year: 2008 },
+    { id: 'a2', name: 'NoYear1', year: null },
+    { id: 'a3', name: 'New', year: 2024 },
+    { id: 'a4', name: 'Old2', year: '2008' },
+    { id: 'a5', name: 'Mid', year: 2021 },
+    { id: 'a6', name: 'NoYear2', year: 'abc' },
+    { id: 'a7', name: 'ZeroYear', year: 0 }
+  ])
+
+  assert.equal(groups.length, 4)
+  assert.deepEqual(
+    groups.map(function(g) { return { key: g.key, label: g.label, ids: g.albums.map(function(a) { return a.id }) } }),
+    [
+      { key: '2024', label: '2024', ids: ['a3'] },
+      { key: '2021', label: '2021', ids: ['a5'] },
+      { key: '2008', label: '2008', ids: ['a1', 'a4'] },
+      { key: 'unknown', label: 'Unknown year', ids: ['a2', 'a6', 'a7'] }
+    ]
+  )
 })

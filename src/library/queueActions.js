@@ -156,6 +156,63 @@ export function queueSearchTracks(options) {
 }
 
 /**
+ * Group albums by release year in descending order, placing albums without
+ * a valid numeric year in a trailing "Unknown year" group.
+ *
+ * @param {Array<Object>} albums
+ * @returns {Array<{ key: string, label: string, year: number|null, albums: Array<Object> }>}
+ */
+export function groupAlbumsByYear(albums) {
+  if (!Array.isArray(albums) || albums.length === 0) {
+    return []
+  }
+
+  var groupsMap = Object.create(null)
+  var numericYears = []
+
+  for (var i = 0; i < albums.length; i++) {
+    var album = albums[i]
+    if (!album) {
+      continue
+    }
+
+    var parsed = Number(album.year)
+    var hasValidYear = Number.isInteger(parsed) && parsed > 0
+    var key = hasValidYear ? String(parsed) : 'unknown'
+
+    if (!groupsMap[key]) {
+      groupsMap[key] = {
+        key: key,
+        label: hasValidYear ? String(parsed) : 'Unknown year',
+        year: hasValidYear ? parsed : null,
+        albums: [],
+      }
+
+      if (hasValidYear) {
+        numericYears.push(parsed)
+      }
+    }
+
+    groupsMap[key].albums.push(album)
+  }
+
+  numericYears.sort(function(a, b) {
+    return b - a
+  })
+
+  var ordered = []
+  for (var j = 0; j < numericYears.length; j++) {
+    ordered.push(groupsMap[String(numericYears[j])])
+  }
+
+  if (groupsMap.unknown) {
+    ordered.push(groupsMap.unknown)
+  }
+
+  return ordered
+}
+
+/**
  * Create a reactive map of recently queued item keys for temporary check feedback.
  *
  * @param {number} [durationMs]
