@@ -4,6 +4,7 @@
 // expressions and async/await instead of promise chains.
 
 import { sumBy } from 'lodash-es'
+import { filterTracksExcludingArtists } from '@/library/artistAutoExclude'
 
 export var playlistMethods = {
   /**
@@ -22,7 +23,7 @@ export var playlistMethods = {
    */
   getPlaylist: async function(id) {
     if (id === 'random') {
-      var randomTracks = await this.getRandomTracks()
+      var randomTracks = filterTracksExcludingArtists(await this.getRandomTracks())
       var duration = sumBy(randomTracks, 'duration')
 
       return {

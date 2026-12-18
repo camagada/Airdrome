@@ -7,6 +7,7 @@
 import { orderBy } from 'lodash-es'
 import { toQueryString } from '@/shared/utils'
 import { OfflineError } from './client'
+import { filterTracksExcludingArtists } from '@/library/artistAutoExclude'
 import {
   getAllGenres,
   getAllArtists,
@@ -385,7 +386,7 @@ export var libraryMethods = {
 
     var chosenGenre = weightedGenres[Math.floor(Math.random() * weightedGenres.length)]
 
-    return this.getRandomTracks({ genre: chosenGenre, size: size })
+    return filterTracksExcludingArtists(await this.getRandomTracks({ genre: chosenGenre, size: size }))
   },
 
   // -------------------------------------------------------------------------

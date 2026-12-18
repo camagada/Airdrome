@@ -192,6 +192,7 @@
   import { usePlayerStore } from '@/player/store'
   import { longPressTooltip } from '@/shared/tooltips'
   import { useFavouriteStore } from '@/library/favourite/store'
+  import { filterTracksExcludingArtists } from '@/library/artistAutoExclude'
 
   // Short delay after a scrobble so the server has time to register it
   // before we refetch the "recently played" albums.
@@ -318,7 +319,7 @@
       }
 
       async function loadRandomTracks() {
-        randomTracks.value = await api.getRandomTracks({ size: 50 })
+        randomTracks.value = filterTracksExcludingArtists(await api.getRandomTracks({ size: 50 }))
       }
 
       async function loadMostPlayed() {

@@ -100,6 +100,15 @@ import {
   groupAlbumsByYear,
   useQueueFeedback
 } from '../src/library/queueActions.js'
+import {
+  setArtistExcludedFromAuto,
+  toggleArtistExcludedFromAuto,
+  isArtistExcludedFromAuto,
+  refreshExcludedArtistsFromStorage,
+  filterTracksExcludingArtists,
+  filterAlbumsExcludingArtists,
+  filterArtistsExcludingArtists
+} from '../src/library/artistAutoExclude.js'
 import { shuffleUpcomingQueue } from '../src/shared/utils.js'
 import {
   setCoverOverride,
@@ -2185,4 +2194,82 @@ test('safeCacheKeys and collectPresentUrlsViaMatch handle AbortError Operation t
   }
   var healthyKeys = await safeCacheKeys(healthyCache)
   assert.equal(healthyKeys.length, 1)
+})
+
+test('artistAutoExclude persists blocked artists, filters automatic mixes, and preserves manual playback', async function() {
+  var origStorage = globalThis.localStorage
+  var mem = {}
+  globalThis.localStorage = {
+    getItem: function(k) { return Object.prototype.hasOwnProperty.call(mem, k) ? mem[k] : null },
+    setItem: function(k, v) { mem[k] = String(v) },
+    removeItem: function(k) { delete mem[k] }
+  }
+
+  try {
+    refreshExcludedArtistsFromStorage()
+    assert.equal(isArtistExcludedFromAuto('art-lp', 'Linkin Park'), false)
+
+    // Toggle on -> persists to localStorage and matches by ID or normalized name
+    assert.equal(toggleArtistExcludedFromAuto({ id: 'art-lp', name: 'Linkin Park' }), true)
+    refreshExcludedArtistsFromStorage()
+    assert.equal(isArtistExcludedFromAuto('art-lp', ''), true)
+    assert.equal(isArtistExcludedFromAuto('other-id', '  linkin park  '), true)
+
+    // Automatic radio/mix filters exclude blocked artist tracks/albums/artists
+    var tracks = [
+      { id: 't1', artistId: 'art-lp', artists: [{ id: 'art-lp', name: 'Linkin Park' }] },
+      { id: 't2', artistId: 'art-cp', artists: [{ id: 'art-cp', name: 'Coldplay' }] }
+    ]
+    assert.deepEqual(
+      filterTracksExcludingArtists(tracks).map(function(t) { return t.id }),
+      ['t2']
+    )
+
+    var albums = [
+      { id: 'a1', artists: [{ id: 'art-lp', name: 'Linkin Park' }] },
+      { id: 'a2', artists: [{ id: 'art-cp', name: 'Coldplay' }] }
+    ]
+    assert.deepEqual(
+      filterAlbumsExcludingArtists(albums).map(function(a) { return a.id }),
+      ['a2']
+    )
+    assert.deepEqual(
+      filterArtistsExcludingArtists([
+        { id: 'art-lp', name: 'Linkin Park' },
+        { id: 'art-cp', name: 'Coldplay' }
+      ]).map(function(a) { return a.id }),
+      ['art-cp']
+    )
+
+    // Search automatic queue skips blocked artist, while manual queueArtistTopTracks still works
+    var queued = []
+    var fakePlayerStore = { addToQueue: function(list) { queued.push(list) } }
+
+    await queueSearchArtists({
+      artists: [{ id: 'art-lp', name: 'Linkin Park' }, { id: 'art-cp', name: 'Coldplay' }],
+      getArtistDetails: async function(id) {
+        return { id: id, topTracks: [{ id: id + '-top', artistId: id }] }
+      },
+      playerStore: fakePlayerStore
+    })
+    assert.deepEqual(queued[0], [{ id: 'art-cp-top', artistId: 'art-cp' }])
+
+    // Manual action on excluded artist still succeeds
+    var manualOk = await queueArtistTopTracks({
+      id: 'art-lp',
+      getArtistDetails: async function(id) {
+        return { id: id, topTracks: [{ id: 'lp-manual', artistId: id }] }
+      },
+      playerStore: fakePlayerStore
+    })
+    assert.equal(manualOk, true)
+    assert.deepEqual(queued[1], [{ id: 'lp-manual', artistId: 'art-lp' }])
+
+    // Toggle off restores artist
+    setArtistExcludedFromAuto({ id: 'art-lp', name: 'Linkin Park' }, false)
+    assert.equal(isArtistExcludedFromAuto('art-lp', 'Linkin Park'), false)
+  } finally {
+    globalThis.localStorage = origStorage
+    refreshExcludedArtistsFromStorage()
+  }
 })

@@ -4,6 +4,11 @@
 // with brief visual feedback state.
 
 import { reactive } from 'vue'
+import {
+  filterTracksExcludingArtists,
+  filterAlbumsExcludingArtists,
+  filterArtistsExcludingArtists
+} from './artistAutoExclude.js'
 
 /**
  * Enqueue all tracks of an album by ID.
@@ -73,7 +78,8 @@ export function queueSingleTrack(options) {
  * @returns {Promise<boolean>} True if at least one track was enqueued.
  */
 export async function queueSearchAlbums(options) {
-  var list = Array.isArray(options.albums) ? options.albums : []
+  var rawList = Array.isArray(options.albums) ? options.albums : []
+  var list = options.excludeBlocked !== false ? filterAlbumsExcludingArtists(rawList) : rawList
   var limit = options.maxAlbums != null ? options.maxAlbums : 10
   var slice = list.slice(0, limit)
   var tracks = []
@@ -86,7 +92,10 @@ export async function queueSearchAlbums(options) {
       fullAlbum = null
     }
     if (fullAlbum && Array.isArray(fullAlbum.tracks) && fullAlbum.tracks.length > 0) {
-      tracks = tracks.concat(fullAlbum.tracks)
+      var albumTracks = options.excludeBlocked !== false
+        ? filterTracksExcludingArtists(fullAlbum.tracks)
+        : fullAlbum.tracks
+      tracks = tracks.concat(albumTracks)
     }
   }
 
@@ -109,7 +118,8 @@ export async function queueSearchAlbums(options) {
  * @returns {Promise<boolean>} True if at least one track was enqueued.
  */
 export async function queueSearchArtists(options) {
-  var list = Array.isArray(options.artists) ? options.artists : []
+  var rawList = Array.isArray(options.artists) ? options.artists : []
+  var list = options.excludeBlocked !== false ? filterArtistsExcludingArtists(rawList) : rawList
   var limit = options.maxArtists != null ? options.maxArtists : 10
   var slice = list.slice(0, limit)
   var tracks = []
@@ -122,7 +132,10 @@ export async function queueSearchArtists(options) {
       fullArtist = null
     }
     if (fullArtist && Array.isArray(fullArtist.topTracks) && fullArtist.topTracks.length > 0) {
-      tracks = tracks.concat(fullArtist.topTracks)
+      var topTracks = options.excludeBlocked !== false
+        ? filterTracksExcludingArtists(fullArtist.topTracks)
+        : fullArtist.topTracks
+      tracks = tracks.concat(topTracks)
     }
   }
 

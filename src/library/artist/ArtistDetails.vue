@@ -9,8 +9,17 @@
         @click="shuffleNow"
       >
         <div class="header-title-wrapper">
-          <div class="header-title">
-            {{ artist.name }}
+          <div class="header-title-row">
+            <div class="header-title">
+              {{ artist.name }}
+            </div>
+            <span v-if="isAutoExcluded" class="auto-disabled-pill" aria-live="polite">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="10" />
+                <line x1="4.93" y1="4.93" x2="19.07" y2="19.07" />
+              </svg>
+              Fora de rádios e buscas automáticas
+            </span>
           </div>
         </div>
 
@@ -50,6 +59,21 @@
           <b-button v-if="artist.trackCount > 0" v-longpress-tooltip variant="transparent" class="header-buttons" title="Like Artist" @click="toggleFavourite">
             <Icon :icon="favouriteIcon" />
           </b-button>
+          <b-button
+            v-longpress-tooltip
+            variant="transparent"
+            class="header-buttons"
+            :class="{ 'is-auto-blocked': isAutoExcluded }"
+            :aria-pressed="isAutoExcluded ? 'true' : 'false'"
+            :title="isAutoExcluded ? 'Reativar em rádios e buscas automáticas' : 'Desativar em rádios e buscas automáticas'"
+            :aria-label="isAutoExcluded ? 'Reativar em rádios e buscas automáticas' : 'Desativar em rádios e buscas automáticas'"
+            @click="toggleAutoExclude"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="9" />
+              <line x1="5.6" y1="5.6" x2="18.4" y2="18.4" />
+            </svg>
+          </b-button>
           <ExternalLink :href="listenBrainzUrl" class="btn btn-link header-buttons" title="MusicBrainz">
             <IconMusicBrainz />
           </ExternalLink>
@@ -62,6 +86,9 @@
             </TrackMenuItem>
             <TrackMenuItem icon="refresh" class="on-top" @click="refreshCover">
               Refresh cover
+            </TrackMenuItem>
+            <TrackMenuItem icon="close" class="on-top" @click="toggleAutoExclude">
+              {{ isAutoExcluded ? 'Reativar no automático' : 'Desativar do automático' }}
             </TrackMenuItem>
           </OverflowMenu>
         </div>
@@ -131,10 +158,23 @@
       @apply="onApplyCover"
       @reset="onResetCover"
     />
+
+    <Teleport to="body">
+      <div
+        v-if="autoToastMessage"
+        class="artist-auto-toast"
+        :class="{ warn: autoToastWarn }"
+        role="status"
+        aria-live="polite"
+      >
+        <span class="artist-auto-toast-dot" aria-hidden="true" />
+        <span>{{ autoToastMessage }}</span>
+      </div>
+    </Teleport>
   </div>
 </template>
 <script>
-  import { defineComponent, ref, onMounted, inject, computed } from 'vue'
+  import { defineComponent, ref, onMounted, onBeforeUnmount, inject, computed } from 'vue'
   import AlbumList from '@/library/album/AlbumList.vue'
   import ArtistList from '@/library/artist/ArtistList.vue'
   import TrackList from '@/library/track/TrackList.vue'
@@ -152,6 +192,11 @@
   import { getArtistListenBrainzUrl } from '@/shared/musicbrainz'
   import { pickArtistHeroImage } from '@/shared/catalogHelpers'
   import { applyArtistCustomCover, resetArtistCoverOverride } from '@/shared/refreshCover'
+  import {
+    isArtistExcludedFromAuto,
+    toggleArtistExcludedFromAuto,
+    excludedMapRef
+  } from '@/library/artistAutoExclude'
 
   export default defineComponent({
     components: {
@@ -195,6 +240,63 @@
       var isFavourite = computed(function () {
         return favouriteStore.get('artist', props.id)
       })
+
+      var isAutoExcluded = computed(function () {
+        var map = excludedMapRef.value
+        return isArtistExcludedFromAuto(
+          props.id,
+          artist.value ? artist.value.name : '',
+          map
+        )
+      })
+
+      var autoToastMessage = ref('')
+      var autoToastWarn = ref(false)
+      var autoToastTimer = null
+
+      function showAutoToast(message, isWarn) {
+        autoToastMessage.value = message
+        autoToastWarn.value = !!isWarn
+
+        if (autoToastTimer) {
+          clearTimeout(autoToastTimer)
+        }
+
+        autoToastTimer = setTimeout(function () {
+          autoToastMessage.value = ''
+          autoToastTimer = null
+        }, 3000)
+      }
+
+      onBeforeUnmount(function () {
+        if (autoToastTimer) {
+          clearTimeout(autoToastTimer)
+          autoToastTimer = null
+        }
+      })
+
+      function toggleAutoExclude() {
+        if (!artist.value) {
+          return
+        }
+
+        var nowExcluded = toggleArtistExcludedFromAuto({
+          id: artist.value.id || props.id,
+          name: artist.value.name || '',
+        })
+
+        if (nowExcluded) {
+          showAutoToast(
+            artist.value.name + ' desativado de rádios e buscas automáticas (play manual continua ativo).',
+            true
+          )
+        } else {
+          showAutoToast(
+            artist.value.name + ' reativado para rádios e buscas automáticas.',
+            false
+          )
+        }
+      }
 
       var favouriteIcon = computed(function () {
         if (isFavourite.value) {
@@ -422,6 +524,10 @@
         artist: artist,
         heroImage: heroImage,
         isFavourite: isFavourite,
+        isAutoExcluded: isAutoExcluded,
+        autoToastMessage: autoToastMessage,
+        autoToastWarn: autoToastWarn,
+        toggleAutoExclude: toggleAutoExclude,
         favouriteIcon: favouriteIcon,
         playNow: playNow,
         shuffleNow: shuffleNow,
@@ -444,3 +550,68 @@
     },
   })
 </script>
+
+<style scoped>
+  .header-title-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  .auto-disabled-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: rgba(245, 158, 11, 0.16);
+    border: 1px solid rgba(245, 158, 11, 0.42);
+    color: #fcd34d;
+    font-size: 12px;
+    font-weight: 600;
+    backdrop-filter: blur(6px);
+  }
+
+  .header-buttons.is-auto-blocked {
+    color: #f59e0b !important;
+    background: rgba(245, 158, 11, 0.16) !important;
+    border: 1px solid rgba(245, 158, 11, 0.45);
+    border-radius: 999px;
+  }
+
+  .header-buttons.is-auto-blocked:hover {
+    color: #fcd34d !important;
+    background: rgba(245, 158, 11, 0.24) !important;
+  }
+
+  .artist-auto-toast {
+    position: fixed;
+    bottom: 84px;
+    right: 22px;
+    background: var(--theme-elevation-2, #1a1a1f);
+    border: 1px solid var(--theme-border-strong, rgba(255, 255, 255, 0.14));
+    color: var(--theme-text, #f4f4f5);
+    padding: 12px 16px;
+    border-radius: 12px;
+    box-shadow: 0 14px 34px rgba(0, 0, 0, 0.55);
+    font-size: 13px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    z-index: 10050;
+    max-width: 380px;
+  }
+
+  .artist-auto-toast-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: var(--bs-primary, #1aa3b0);
+    flex: 0 0 auto;
+  }
+
+  .artist-auto-toast.warn .artist-auto-toast-dot {
+    background: #f59e0b;
+  }
+</style>

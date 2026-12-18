@@ -8,6 +8,11 @@ import { nextTick } from 'vue'
 import { appRouter } from '@/shared/router'
 import { useLoader } from '@/shared/loader'
 import { usePlayerStore } from '@/player/store'
+import {
+  filterTracksExcludingArtists,
+  filterAlbumsExcludingArtists,
+  filterArtistsExcludingArtists
+} from '@/library/artistAutoExclude'
 
 /** Number of tracks a radio queues (initial queue and extensions). */
 var RADIO_SIZE = 50
@@ -156,6 +161,10 @@ export var useRadioStore = defineStore('radio', {
           tracks = []
         }
 
+        if (tracks && tracks.length && !options.allowExcluded) {
+          tracks = filterTracksExcludingArtists(tracks)
+        }
+
         if (tracks && tracks.length) {
           var randomized = this.shuffleTracks(tracks)
           await playerStore.playNow(randomized)
@@ -232,7 +241,9 @@ export var useRadioStore = defineStore('radio', {
         return false
       }
 
-      var random = await this.api.getRandomTracks({ genre: genre, size: radioSize })
+      var random = filterTracksExcludingArtists(
+        await this.api.getRandomTracks({ genre: genre, size: radioSize })
+      )
       var queued = new Set()
 
       for (var i = 0; i < playerStore.queue.length; i++) {
@@ -322,7 +333,7 @@ export var useRadioStore = defineStore('radio', {
      */
     shuffleAlbumSort: async function(sort) {
       await withLoader(this, async function() {
-        var albums = await this.api.getAlbums(sort, 50)
+        var albums = filterAlbumsExcludingArtists(await this.api.getAlbums(sort, 50))
         var picked = this.pickRandom(albums, 10)
         var tracks = await this.tracksFromAlbums(picked)
 
@@ -359,7 +370,7 @@ export var useRadioStore = defineStore('radio', {
     shuffleFavouriteAlbums: async function() {
       await withLoader(this, async function() {
         var favourites = await this.api.getFavourites()
-        var picked = this.pickRandom(favourites.albums, 10)
+        var picked = this.pickRandom(filterAlbumsExcludingArtists(favourites.albums), 10)
         var tracks = []
 
         if (picked.length) {
@@ -379,7 +390,7 @@ export var useRadioStore = defineStore('radio', {
       await withLoader(this, async function() {
         var self = this
         var favourites = await this.api.getFavourites()
-        var artists = this.pickRandom(favourites.artists, 10)
+        var artists = this.pickRandom(filterArtistsExcludingArtists(favourites.artists), 10)
         var tracks = []
 
         if (artists.length) {
@@ -445,7 +456,7 @@ export var useRadioStore = defineStore('radio', {
       await withLoader(this, async function() {
         var iterator = this.api.getTracksByArtist(artistId)
         var tracks = await collectArtistTracks(iterator, RADIO_SIZE)
-        await this.playRandomOrTracks({ tracks: tracks })
+        await this.playRandomOrTracks({ tracks: tracks, allowExcluded: true })
       })
     },
 
@@ -484,7 +495,7 @@ export var useRadioStore = defineStore('radio', {
         return
       }
 
-      await this.playRandomOrTracks({ tracks: tracks.slice(0, RADIO_SIZE) })
+      await this.playRandomOrTracks({ tracks: tracks.slice(0, RADIO_SIZE), allowExcluded: true })
     }
   }
 })

@@ -210,6 +210,10 @@
     groupAlbumsByYear,
     useQueueFeedback
   } from '@/library/queueActions'
+  import {
+    filterAlbumsExcludingArtists,
+    filterArtistsExcludingArtists
+  } from '@/library/artistAutoExclude'
   import { longPressTooltip } from '@/shared/tooltips'
 
   export default defineComponent({
@@ -324,7 +328,7 @@
         }
 
         var tracks = []
-        var albums = result.value.albums.slice(0, 10)
+        var albums = filterAlbumsExcludingArtists(result.value.albums).slice(0, 10)
 
         for (var i = 0; i < albums.length; i++) {
           var fullAlbum = await api.getAlbumDetails(albums[i].id)
@@ -349,7 +353,7 @@
         }
 
         var tracks = []
-        var artists = result.value.artists.slice(0, 10)
+        var artists = filterArtistsExcludingArtists(result.value.artists).slice(0, 10)
 
         for (var i = 0; i < artists.length; i++) {
           var artistTracks = []
