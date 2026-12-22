@@ -74,72 +74,166 @@
         <button
           v-longpress-tooltip
           type="button"
-          class="top-icon-btn update-btn"
-          :class="{ 'has-update': updateInfo.hasUpdate, active: showUpdatePopover }"
-          :title="updateInfo.hasUpdate ? 'Atualização disponível' : 'Verificar atualizações'"
-          aria-label="Verificar atualizações"
+          class="top-icon-btn"
+          :class="{
+            'has-update': !isUpdating && updateInfo.hasUpdate,
+            'is-updating': isUpdating,
+            'is-checking': checkingUpdate,
+            'is-error': !isUpdating && updateInfo.status === 'error',
+            active: showUpdatePopover
+          }"
+          :title="updateButtonTitle"
+          aria-label="Verificar atualizações no GitHub"
           :aria-expanded="showUpdatePopover"
           @click="toggleUpdatePopover"
         >
-          <Icon icon="download" />
-          <span v-if="updateInfo.hasUpdate" class="update-dot" aria-hidden="true" />
+          <svg
+            v-if="isUpdating || checkingUpdate"
+            class="spin-icon"
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+          </svg>
+          <svg
+            v-else-if="updateInfo.status === 'error'"
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <circle cx="12" cy="12" r="9" />
+            <line x1="12" y1="8" x2="12" y2="12" />
+            <line x1="12" y1="16" x2="12.01" y2="16" />
+          </svg>
+          <svg
+            v-else-if="updateInfo.hasUpdate"
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <circle cx="12" cy="12" r="9" />
+            <polyline points="8 12 12 16 16 12" />
+            <line x1="12" y1="8" x2="12" y2="16" />
+          </svg>
+          <svg
+            v-else
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+            <polyline points="22 4 12 14.01 9 11.01" />
+          </svg>
+          <span v-if="!isUpdating && updateInfo.hasUpdate" class="update-badge-dot" aria-hidden="true" />
         </button>
 
         <div
           v-if="showUpdatePopover"
           class="update-popover"
           role="dialog"
-          aria-label="Atualizações do Airdrome"
+          aria-label="Atualização do Airdrome"
         >
-          <div class="update-popover-header">
-            <span class="update-popover-title">Atualizações</span>
-            <span
-              class="update-status-badge"
-              :class="'status-' + (checkingUpdate ? 'checking' : updateInfo.status)"
-            >
-              <template v-if="checkingUpdate">Verificando...</template>
-              <template v-else-if="updateInfo.status === 'update-available'">Disponível</template>
-              <template v-else-if="updateInfo.status === 'up-to-date'">Atualizado</template>
-              <template v-else>Offline / Erro</template>
-            </span>
-          </div>
-
-          <div class="update-versions">
-            <div class="update-version-row">
-              <span>Instalada</span>
-              <strong>v{{ updateInfo.currentVersion }}</strong>
-            </div>
-            <div v-if="updateInfo.latestVersion" class="update-version-row">
-              <span>GitHub</span>
-              <strong>v{{ updateInfo.latestVersion }}</strong>
+          <div class="popover-header">
+            <div class="popover-title-wrap">
+              <div class="popover-title">
+                <span>{{ popoverHeading }}</span>
+                <span class="status-pill" :class="popoverPillClass">
+                  {{ popoverPillLabel }}
+                </span>
+              </div>
+              <div class="popover-sub">{{ popoverSub }}</div>
             </div>
           </div>
 
-          <div v-if="updateInfo.status === 'error'" class="update-error-msg">
-            Não foi possível consultar o GitHub ({{ updateInfo.error || 'offline' }}).
+          <div class="version-compare">
+            <div class="ver-box">
+              <span class="ver-label">Instalada</span>
+              <span class="ver-num">v{{ updateInfo.currentVersion }}</span>
+            </div>
+            <span class="ver-arrow">→</span>
+            <div class="ver-box">
+              <span class="ver-label">GitHub</span>
+              <span class="ver-num" :class="{ highlight: updateInfo.hasUpdate }">
+                <template v-if="checkingUpdate">…</template>
+                <template v-else-if="updateInfo.latestVersion">v{{ updateInfo.latestVersion }}</template>
+                <template v-else>—</template>
+              </span>
+            </div>
           </div>
 
-          <div v-else-if="releaseSummary" class="update-notes">
+          <div v-if="updateError" class="release-notes">
+            {{ updateError }}
+          </div>
+          <div v-else-if="!isUpdating && !checkingUpdate && updateInfo.status === 'error'" class="release-notes">
+            Verifique a conexão ou tente novamente em instantes.
+          </div>
+          <div v-else-if="!isUpdating && !checkingUpdate && updateInfo.hasUpdate && releaseSummary" class="release-notes">
             {{ releaseSummary }}
           </div>
 
-          <div class="update-popover-actions">
+          <div v-if="isUpdating" class="update-progress" aria-live="polite">
+            <div class="progress-track">
+              <div class="progress-fill" :style="{ width: updateProgress.percent + '%' }" />
+            </div>
+            <div class="progress-label">{{ updateProgress.label }}</div>
+          </div>
+
+          <div class="popover-actions">
+            <button
+              v-if="updateInfo.hasUpdate || isUpdating"
+              type="button"
+              class="update-btn-primary"
+              :disabled="isUpdating"
+              @click="startAutoUpdate"
+            >
+              {{ isUpdating ? 'Atualizando…' : 'Atualizar' }}
+            </button>
             <button
               type="button"
-              class="btn btn-sm btn-outline-secondary"
-              :disabled="checkingUpdate"
+              class="update-btn-secondary"
+              :disabled="checkingUpdate || isUpdating"
               @click="runUpdateCheck(true)"
             >
-              {{ checkingUpdate ? 'Verificando...' : 'Verificar' }}
+              Verificar
             </button>
+          </div>
+
+          <div class="popover-footer">
+            <span>{{ isUpdating ? 'Atualização em andamento' : 'Última consulta: agora' }}</span>
             <a
               v-if="updateInfo.release && updateInfo.release.htmlUrl"
               :href="updateInfo.release.htmlUrl"
               target="_blank"
               rel="noopener noreferrer"
-              class="btn btn-sm btn-primary"
+              class="btn-link-quiet"
+              title="Abrir página da release no navegador"
             >
-              Abrir release
+              Ver release no GitHub
             </a>
           </div>
         </div>
@@ -166,7 +260,7 @@
   import SearchForm from '@/library/search/SearchForm.vue'
   import { useMainStore } from '@/shared/store'
   import { usePlayerStore } from '@/player/store'
-  import { checkForUpdates, getInstalledVersion } from '@/shared/updateCheck'
+  import { checkForUpdates, getInstalledVersion, performAutoUpdate } from '@/shared/updateCheck'
 
   export default defineComponent({
     components: {
@@ -209,6 +303,9 @@
 
       var showUpdatePopover = ref(false)
       var checkingUpdate = ref(false)
+      var isUpdating = ref(false)
+      var updateError = ref('')
+      var updateProgress = ref({ percent: 0, label: 'Baixando pacote da release…' })
       var updateWrapper = ref(null)
       var updateInfo = ref({
         status: 'up-to-date',
@@ -232,12 +329,93 @@
         return text
       })
 
-      async function runUpdateCheck(force) {
+      var updateButtonTitle = computed(function () {
+        if (isUpdating.value) {
+          return 'Atualizando para v' + updateInfo.value.latestVersion + '…'
+        }
         if (checkingUpdate.value) {
+          return 'Consultando GitHub Releases...'
+        }
+        if (updateInfo.value.status === 'error') {
+          return 'Falha ao consultar atualizações no GitHub'
+        }
+        if (updateInfo.value.hasUpdate) {
+          return 'Nova versão disponível no GitHub (v' + updateInfo.value.latestVersion + ')'
+        }
+        return 'Airdrome atualizado (v' + updateInfo.value.currentVersion + ')'
+      })
+
+      var popoverHeading = computed(function () {
+        if (isUpdating.value) {
+          return 'Atualizando…'
+        }
+        if (checkingUpdate.value) {
+          return 'Consultando GitHub…'
+        }
+        if (updateInfo.value.status === 'update-available') {
+          return 'Atualização disponível'
+        }
+        if (updateInfo.value.status === 'error') {
+          return 'Falha ao consultar'
+        }
+        return 'Tudo atualizado'
+      })
+
+      var popoverPillClass = computed(function () {
+        if (isUpdating.value) {
+          return 'updating'
+        }
+        if (checkingUpdate.value) {
+          return 'checking'
+        }
+        if (updateInfo.value.status === 'update-available') {
+          return 'available'
+        }
+        if (updateInfo.value.status === 'error') {
+          return 'error'
+        }
+        return 'uptodate'
+      })
+
+      var popoverPillLabel = computed(function () {
+        if (isUpdating.value) {
+          return 'Em andamento'
+        }
+        if (checkingUpdate.value) {
+          return 'Verificando'
+        }
+        if (updateInfo.value.status === 'update-available') {
+          return 'Nova versão'
+        }
+        if (updateInfo.value.status === 'error') {
+          return 'Offline / Limite'
+        }
+        return 'Atual'
+      })
+
+      var popoverSub = computed(function () {
+        if (isUpdating.value) {
+          return 'Download e instalação da release do GitHub'
+        }
+        if (checkingUpdate.value) {
+          return 'Buscando última release publicada'
+        }
+        if (updateInfo.value.status === 'update-available') {
+          return 'Baixa e aplica a release automaticamente'
+        }
+        if (updateInfo.value.status === 'error') {
+          return 'Não foi possível acessar a API do GitHub'
+        }
+        return 'Você já está na versão mais recente'
+      })
+
+      async function runUpdateCheck(force) {
+        if (checkingUpdate.value || isUpdating.value) {
           return
         }
 
         checkingUpdate.value = true
+        updateError.value = ''
 
         try {
           updateInfo.value = await checkForUpdates({ force: Boolean(force) })
@@ -246,10 +424,45 @@
         }
       }
 
+      async function startAutoUpdate() {
+        if (isUpdating.value || !updateInfo.value.hasUpdate || !updateInfo.value.latestVersion) {
+          return
+        }
+
+        isUpdating.value = true
+        updateError.value = ''
+        updateProgress.value = { percent: 8, label: 'Baixando pacote da release…' }
+
+        try {
+          var res = await performAutoUpdate({
+            version: updateInfo.value.latestVersion,
+            onProgress: function (prog) {
+              updateProgress.value = {
+                percent: prog.percent,
+                label: prog.label
+              }
+            }
+          })
+
+          if (res && res.ok) {
+            updateProgress.value = { percent: 100, label: 'Atualização concluída' }
+            setTimeout(function () {
+              window.location.reload()
+            }, 700)
+          } else {
+            updateError.value = 'Falha ao atualizar: ' + ((res && res.error) || 'erro desconhecido')
+          }
+        } finally {
+          if (updateError.value) {
+            isUpdating.value = false
+          }
+        }
+      }
+
       function toggleUpdatePopover() {
         showUpdatePopover.value = !showUpdatePopover.value
 
-        if (showUpdatePopover.value && !updateInfo.value.latestVersion && !checkingUpdate.value) {
+        if (showUpdatePopover.value && !updateInfo.value.latestVersion && !checkingUpdate.value && !isUpdating.value) {
           runUpdateCheck(false)
         }
       }
@@ -284,10 +497,19 @@
         updateWrapper: updateWrapper,
         showUpdatePopover: showUpdatePopover,
         checkingUpdate: checkingUpdate,
+        isUpdating: isUpdating,
+        updateError: updateError,
+        updateProgress: updateProgress,
         updateInfo: updateInfo,
         releaseSummary: releaseSummary,
+        updateButtonTitle: updateButtonTitle,
+        popoverHeading: popoverHeading,
+        popoverPillClass: popoverPillClass,
+        popoverPillLabel: popoverPillLabel,
+        popoverSub: popoverSub,
         toggleUpdatePopover: toggleUpdatePopover,
         runUpdateCheck: runUpdateCheck,
+        startAutoUpdate: startAutoUpdate,
       }
     },
   })
@@ -409,129 +631,294 @@
     align-items: center;
   }
 
-  .update-btn {
-    position: relative;
+  .top-icon-btn.has-update {
+    background: rgba(var(--bs-primary-rgb), 0.16);
+    border-color: rgba(var(--bs-primary-rgb), 0.42);
+    color: #67e8f9;
   }
 
-  .update-btn.has-update {
-    color: #4ade80;
-    background: rgba(74, 222, 128, 0.12);
-    border-color: rgba(74, 222, 128, 0.3);
+  .top-icon-btn.has-update:hover {
+    background: rgba(var(--bs-primary-rgb), 0.26);
+    color: #ffffff;
   }
 
-  .update-dot {
+  .top-icon-btn.is-checking {
+    color: var(--theme-text);
+  }
+
+  .top-icon-btn.is-updating {
+    color: #fcd34d;
+    border-color: rgba(245, 158, 11, 0.35);
+    background: rgba(245, 158, 11, 0.12);
+  }
+
+  .top-icon-btn.is-error {
+    color: #fca5a5;
+    border-color: rgba(239, 68, 68, 0.3);
+  }
+
+  .update-badge-dot {
     position: absolute;
     top: 4px;
     right: 4px;
-    width: 7px;
-    height: 7px;
+    width: 8px;
+    height: 8px;
     border-radius: 50%;
     background: #22c55e;
-    box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.7);
-    animation: update-pulse 1.8s infinite;
+    border: 1.5px solid #121215;
+    box-shadow: 0 0 8px rgba(34, 197, 94, 0.85);
+    animation: update-pulse 2.2s ease-in-out infinite;
   }
 
   @keyframes update-pulse {
-    0% {
-      box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.7);
-    }
-    70% {
-      box-shadow: 0 0 0 6px rgba(34, 197, 94, 0);
-    }
-    100% {
-      box-shadow: 0 0 0 0 rgba(34, 197, 94, 0);
-    }
+    0%, 100% { transform: scale(1); opacity: 1; }
+    50% { transform: scale(1.22); opacity: 0.78; }
+  }
+
+  .spin-icon {
+    animation: spin 0.9s linear infinite;
   }
 
   .update-popover {
     position: absolute;
     top: calc(100% + 10px);
     right: 0;
-    width: 280px;
-    background: var(--theme-elevation-1);
+    width: 320px;
+    background: var(--theme-elevation-2);
     border: 1px solid var(--theme-border-strong);
     border-radius: var(--theme-radius-md);
-    box-shadow: var(--theme-shadow-2);
+    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.6);
     padding: 14px;
     z-index: 1100;
     color: var(--theme-text);
-    font-size: 13px;
-  }
-
-  .update-popover-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    margin-bottom: 10px;
-  }
-
-  .update-popover-title {
-    font-weight: 700;
-    font-size: 13px;
-  }
-
-  .update-status-badge {
-    font-size: 11px;
-    font-weight: 600;
-    padding: 2px 8px;
-    border-radius: 999px;
-    background: var(--theme-elevation-2);
-    color: var(--theme-text-muted);
-  }
-
-  .update-status-badge.status-update-available {
-    background: rgba(34, 197, 94, 0.16);
-    color: #4ade80;
-  }
-
-  .update-status-badge.status-error {
-    background: rgba(239, 68, 68, 0.16);
-    color: #f87171;
-  }
-
-  .update-versions {
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    padding: 8px 10px;
-    border-radius: var(--theme-radius-sm);
-    background: var(--theme-elevation-2);
-    margin-bottom: 10px;
+    gap: 12px;
   }
 
-  .update-version-row {
+  .popover-header {
     display: flex;
+    align-items: flex-start;
     justify-content: space-between;
-    font-size: 12px;
-    color: var(--theme-text-muted);
+    gap: 10px;
   }
 
-  .update-version-row strong {
+  .popover-title-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .popover-title {
+    font-size: 13.5px;
+    font-weight: 600;
     color: var(--theme-text);
+    display: flex;
+    align-items: center;
+    gap: 7px;
   }
 
-  .update-notes {
-    font-size: 12px;
-    line-height: 1.45;
+  .status-pill {
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 999px;
+    letter-spacing: 0.02em;
+  }
+
+  .status-pill.available {
+    background: rgba(34, 197, 94, 0.16);
+    color: #86efac;
+    border: 1px solid rgba(34, 197, 94, 0.35);
+  }
+
+  .status-pill.updating {
+    background: rgba(245, 158, 11, 0.16);
+    color: #fcd34d;
+    border: 1px solid rgba(245, 158, 11, 0.35);
+  }
+
+  .status-pill.uptodate {
+    background: rgba(var(--bs-primary-rgb), 0.15);
+    color: #67e8f9;
+    border: 1px solid rgba(var(--bs-primary-rgb), 0.3);
+  }
+
+  .status-pill.checking {
+    background: rgba(255, 255, 255, 0.08);
     color: var(--theme-text-muted);
+    border: 1px solid var(--theme-border);
+  }
+
+  .status-pill.error {
+    background: rgba(239, 68, 68, 0.16);
+    color: #fca5a5;
+    border: 1px solid rgba(239, 68, 68, 0.35);
+  }
+
+  .popover-sub {
+    font-size: 12px;
+    color: var(--theme-text-muted);
+  }
+
+  .version-compare {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: 8px;
+    background: rgba(0, 0, 0, 0.25);
+    border: 1px solid var(--theme-border);
+    border-radius: var(--theme-radius-sm);
+    padding: 9px 11px;
+  }
+
+  .ver-box {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .ver-label {
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--theme-text-muted);
+  }
+
+  .ver-num {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: var(--theme-text);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .ver-num.highlight {
+    color: #86efac;
+  }
+
+  .ver-arrow {
+    color: var(--theme-text-muted);
+    font-size: 14px;
+  }
+
+  .release-notes {
+    font-size: 12px;
+    color: var(--theme-text-muted);
+    line-height: 1.45;
+    background: rgba(255, 255, 255, 0.02);
+    border: 1px solid var(--theme-border);
+    border-radius: var(--theme-radius-sm);
+    padding: 9px 11px;
     max-height: 110px;
     overflow-y: auto;
-    margin-bottom: 10px;
     white-space: pre-line;
   }
 
-  .update-error-msg {
-    font-size: 12px;
-    color: #f87171;
-    margin-bottom: 10px;
+  .update-progress {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
   }
 
-  .update-popover-actions {
+  .progress-track {
+    height: 6px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.08);
+    overflow: hidden;
+  }
+
+  .progress-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, var(--bs-primary), #67e8f9);
+    transition: width 0.2s ease;
+  }
+
+  .progress-label {
+    font-size: 11.5px;
+    color: var(--theme-text-muted);
+  }
+
+  .popover-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .update-btn-primary {
+    flex: 1;
+    height: 33px;
+    border: none;
+    border-radius: var(--theme-radius-sm);
+    background: var(--bs-primary);
+    color: #061316;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    transition: filter 0.15s, opacity 0.15s;
+  }
+
+  .update-btn-primary:hover {
+    filter: brightness(1.1);
+  }
+
+  .update-btn-primary:disabled {
+    opacity: 0.7;
+    cursor: wait;
+    filter: none;
+  }
+
+  .update-btn-secondary {
+    height: 33px;
+    padding: 0 11px;
+    border: 1px solid var(--theme-border-strong);
+    border-radius: var(--theme-radius-sm);
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--theme-text);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    transition: background 0.15s;
+  }
+
+  .update-btn-secondary:hover {
+    background: rgba(255, 255, 255, 0.1);
+  }
+
+  .update-btn-secondary:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  .popover-footer {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    font-size: 11px;
+    color: var(--theme-text-muted);
+  }
+
+  .btn-link-quiet {
+    background: none;
+    border: none;
+    color: var(--theme-text-muted);
+    font-size: 11px;
+    cursor: pointer;
+    padding: 0;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
+  .btn-link-quiet:hover {
+    color: var(--theme-text);
   }
 
   .spinning {

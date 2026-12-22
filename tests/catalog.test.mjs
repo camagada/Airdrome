@@ -111,8 +111,14 @@ import {
   compareSemver,
   isNewerVersion,
   parseGithubRelease,
-  checkForUpdates
+  checkForUpdates,
+  performAutoUpdate,
+  UPDATE_CACHE_KEY
 } from '../src/shared/updateCheck.js'
+import {
+  normalizeUpdateVersion,
+  createSelfUpdater
+} from '../server/self-updater.mjs'
 import {
   cleanupAudioElement,
   releaseAudioPipeline,
@@ -2931,5 +2937,102 @@ test('regression: createTransitionCoordinator coordinates next/back with prebuff
   releaseNewTransition()
   await newPromise
   assert.equal(inTransition, false)
+})
+
+test('self-updater validates version, runs build/publish pipeline and performAutoUpdate polls status', async function() {
+  assert.equal(normalizeUpdateVersion('7.5.0'), 'v7.5.0')
+  assert.equal(normalizeUpdateVersion('v7.5.0'), 'v7.5.0')
+  assert.equal(normalizeUpdateVersion('7.5.0; rm -rf /'), null)
+  assert.equal(normalizeUpdateVersion(''), null)
+
+  var cmds = []
+  var published = []
+  var updater = createSelfUpdater({
+    repoDir: '/tmp/repo',
+    webRoot: '/tmp/web',
+    execFn: async function(cmd, args) {
+      cmds.push([cmd].concat(args).join(' '))
+      if (args[0] === 'rev-parse') {
+        return { stdout: cmds.length === 2 ? 'aaa\n' : 'bbb\n', stderr: '' }
+      }
+      if (args[0] === 'diff') {
+        return { stdout: 'src/app/TopNav.vue\n', stderr: '' }
+      }
+      return { stdout: '', stderr: '' }
+    },
+    publishFn: async function(repoDir, webRoot) {
+      published.push([repoDir, webRoot])
+    }
+  })
+
+  var invalidRes = updater.startUpdate('bad;cmd')
+  assert.equal(invalidRes.ok, false)
+
+  var startRes = updater.startUpdate('7.5.0')
+  assert.equal(startRes.ok, true)
+  assert.equal(startRes.started, true)
+
+  // Wait for async steps to finish
+  await new Promise(function(resolve) { setTimeout(resolve, 30) })
+  var finalState = updater.getStatus()
+  assert.equal(finalState.status, 'done')
+  assert.equal(finalState.percent, 100)
+  assert.equal(finalState.targetVersion, 'v7.5.0')
+  assert.deepEqual(published, [['/tmp/repo', '/tmp/web']])
+  assert.ok(cmds.includes('git fetch --tags origin'))
+  assert.ok(cmds.includes('git pull --ff-only origin master'))
+  assert.ok(cmds.includes('npm run build'))
+
+  // performAutoUpdate with 404 fallback to /ws/connect/update and progress polling
+  var progressLog = []
+  var pollCount = 0
+  var cacheCleared = false
+  var memStorage = {
+    removeItem: function(key) {
+      if (key === UPDATE_CACHE_KEY) {
+        cacheCleared = true
+      }
+    }
+  }
+
+  var updateRes = await performAutoUpdate({
+    version: '7.5.0',
+    pollIntervalMs: 5,
+    storage: memStorage,
+    onProgress: function(p) { progressLog.push(p) },
+    fetchImpl: async function(url, init) {
+      if (url === '/api/update' && init && init.method === 'POST') {
+        return { ok: false, status: 404 }
+      }
+      if (url === '/ws/connect/update' && init && init.method === 'POST') {
+        return {
+          ok: true,
+          status: 202,
+          json: async function() { return { ok: true, started: true } }
+        }
+      }
+      if (url === '/ws/connect/update/status') {
+        pollCount += 1
+        if (pollCount === 1) {
+          return {
+            ok: true,
+            status: 200,
+            json: async function() { return { status: 'updating', percent: 72, label: 'Aplicando arquivos…' } }
+          }
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async function() { return { status: 'done', percent: 100, label: 'Atualização concluída' } }
+        }
+      }
+      return { ok: false, status: 500 }
+    }
+  })
+
+  assert.equal(updateRes.ok, true)
+  assert.equal(cacheCleared, true)
+  assert.ok(progressLog.some(function(p) { return p.percent === 72 }))
+  assert.ok(progressLog.some(function(p) { return p.percent === 100 }))
 })
 

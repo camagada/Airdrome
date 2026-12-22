@@ -6,6 +6,7 @@
 import http from 'node:http'
 import crypto from 'node:crypto'
 import { fileURLToPath } from 'node:url'
+import { createSelfUpdater } from './self-updater.mjs'
 
 var WS_MAGIC_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 var MAX_PAYLOAD_BYTES = 2 * 1024 * 1024 // 2 MB cap per frame
@@ -168,6 +169,7 @@ export function createConnectRelayServer(options) {
 
   /** @type {Map<string, Map<string, Object>>} */
   var accounts = new Map()
+  var updater = options && options.updater ? options.updater : createSelfUpdater()
 
   /** @type {Set<Object>} */
   var allClients = new Set()
@@ -341,7 +343,9 @@ export function createConnectRelayServer(options) {
   }
 
   var server = http.createServer(function (req, res) {
-    if (req.url === '/health' || req.url === '/ws/connect/health') {
+    var reqUrl = (req.url || '').split('?')[0]
+
+    if (reqUrl === '/health' || reqUrl === '/ws/connect/health') {
       var deviceCount = 0
       accounts.forEach(function (bucket) {
         deviceCount += bucket.size
@@ -352,6 +356,43 @@ export function createConnectRelayServer(options) {
         accounts: accounts.size,
         devices: deviceCount,
       }))
+      return
+    }
+
+    if ((reqUrl === '/api/update/status' || reqUrl === '/ws/connect/update/status') && req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify(updater.getStatus()))
+      return
+    }
+
+    if ((reqUrl === '/api/update' || reqUrl === '/ws/connect/update') && req.method === 'POST') {
+      var bodyChunks = []
+      var bodyBytes = 0
+
+      req.on('data', function (chunk) {
+        bodyBytes += chunk.length
+        if (bodyBytes <= 16384) {
+          bodyChunks.push(chunk)
+        }
+      })
+
+      req.on('end', function () {
+        var payload = {}
+        try {
+          var rawBody = Buffer.concat(bodyChunks).toString('utf8')
+          if (rawBody) {
+            payload = JSON.parse(rawBody)
+          }
+        } catch (err) {
+          res.writeHead(400, { 'Content-Type': 'application/json' })
+          res.end(JSON.stringify({ ok: false, error: 'Invalid JSON' }))
+          return
+        }
+
+        var result = updater.startUpdate(payload.version)
+        res.writeHead(result.ok ? 202 : 400, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify(result))
+      })
       return
     }
 

@@ -247,3 +247,110 @@ export async function checkForUpdates(options) {
     }
   }
 }
+
+/**
+ * Trigger the local server self-update endpoint and poll until completion.
+ *
+ * @param {Object} options
+ * @param {string} options.version
+ * @param {Function} [options.onProgress]
+ * @param {Function} [options.fetchImpl]
+ * @param {Storage} [options.storage]
+ * @param {number} [options.pollIntervalMs]
+ * @param {number} [options.maxPolls]
+ * @returns {Promise<{ ok: boolean, state?: Object, error?: string }>}
+ */
+export async function performAutoUpdate(options) {
+  var opts = options || {}
+  var version = opts.version ? String(opts.version).trim() : ''
+  var onProgress = typeof opts.onProgress === 'function' ? opts.onProgress : function() {}
+  var fetchImpl = opts.fetchImpl || (typeof fetch !== 'undefined' ? fetch : null)
+  var storage = opts.storage !== undefined
+    ? opts.storage
+    : (typeof localStorage !== 'undefined' ? localStorage : null)
+  var pollIntervalMs = Number.isFinite(opts.pollIntervalMs) ? opts.pollIntervalMs : 500
+  var maxPolls = Number.isFinite(opts.maxPolls) ? opts.maxPolls : 240
+
+  if (!version) {
+    return { ok: false, error: 'Missing target version' }
+  }
+
+  if (!fetchImpl) {
+    return { ok: false, error: 'Fetch unavailable' }
+  }
+
+  var baseEndpoint = '/api/update'
+
+  try {
+    onProgress({ percent: 8, label: 'Baixando pacote da release…' })
+
+    var startRes = await fetchImpl(baseEndpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ version: version })
+    })
+
+    if (startRes && startRes.status === 404) {
+      baseEndpoint = '/ws/connect/update'
+      startRes = await fetchImpl(baseEndpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ version: version })
+      })
+    }
+
+    if (!startRes || !startRes.ok) {
+      var errText = startRes ? ('HTTP ' + startRes.status) : 'Request failed'
+      return { ok: false, error: errText }
+    }
+
+    var startJson = await startRes.json()
+
+    if (!startJson || !startJson.ok) {
+      return { ok: false, error: (startJson && startJson.error) || 'Failed to start update' }
+    }
+
+    for (var i = 0; i < maxPolls; i++) {
+      await new Promise(function(resolve) {
+        setTimeout(resolve, pollIntervalMs)
+      })
+
+      var statusRes = await fetchImpl(baseEndpoint + '/status')
+
+      if (!statusRes || !statusRes.ok) {
+        continue
+      }
+
+      var status = await statusRes.json()
+
+      if (status && typeof status.percent === 'number') {
+        onProgress({
+          percent: status.percent,
+          label: status.label || 'Atualizando…'
+        })
+      }
+
+      if (status && status.status === 'done') {
+        if (storage && typeof storage.removeItem === 'function') {
+          try {
+            storage.removeItem(UPDATE_CACHE_KEY)
+          } catch (err) {
+            /* ignore */
+          }
+        }
+        return { ok: true, state: status }
+      }
+
+      if (status && status.status === 'error') {
+        return { ok: false, error: status.error || 'Update failed', state: status }
+      }
+    }
+
+    return { ok: false, error: 'Update timeout' }
+  } catch (error) {
+    return {
+      ok: false,
+      error: error && error.message ? error.message : 'Update error'
+    }
+  }
+}
