@@ -328,15 +328,15 @@
         }
 
         var tracks = []
-        var albums = filterAlbumsExcludingArtists(result.value.albums).slice(0, 10)
+        var albums = filterAlbumsExcludingArtists(result.value.albums).slice(0, 15)
 
         for (var i = 0; i < albums.length; i++) {
           var fullAlbum = await api.getAlbumDetails(albums[i].id)
 
           if (fullAlbum && fullAlbum.tracks && fullAlbum.tracks.length) {
-            tracks = radio.takeUpToX(tracks, fullAlbum.tracks)
+            tracks = radio.takeUpToX(tracks, fullAlbum.tracks, 200)
 
-            if (tracks.length >= 100) {
+            if (tracks.length >= 200) {
               break
             }
           }
@@ -353,7 +353,7 @@
         }
 
         var tracks = []
-        var artists = filterArtistsExcludingArtists(result.value.artists).slice(0, 10)
+        var artists = filterArtistsExcludingArtists(result.value.artists).slice(0, 15)
 
         for (var i = 0; i < artists.length; i++) {
           var artistTracks = []
@@ -368,7 +368,7 @@
 
             artistTracks = artistTracks.concat(item.value)
 
-            if (artistTracks.length >= 20) {
+            if (artistTracks.length >= 30) {
               if (typeof iterator.return === 'function') {
                 await iterator.return()
               }
@@ -377,9 +377,9 @@
             }
           }
 
-          tracks = tracks.concat(artistTracks.slice(0, 20))
+          tracks = tracks.concat(artistTracks.slice(0, 30))
 
-          if (tracks.length >= 100) {
+          if (tracks.length >= 200) {
             break
           }
         }

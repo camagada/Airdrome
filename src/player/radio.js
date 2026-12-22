@@ -25,9 +25,9 @@ import {
 } from './radioHistoryFilter'
 
 /** Number of tracks a radio queues (initial queue and extensions). */
-var RADIO_SIZE = 50
-/** Larger fetch pool so 15-day history filtering still leaves enough unplayed tracks. */
-var RADIO_FETCH_SIZE = Math.max(RADIO_SIZE * 4, 200)
+export var RADIO_SIZE = 100
+/** Larger fetch pool so 15-day history filtering still leaves at least RADIO_SIZE tracks. */
+export var RADIO_FETCH_SIZE = Math.max(RADIO_SIZE * 3, 300)
 
 /**
  * Load a merged map of `trackId -> latest playedAt` within the 15-day radio
@@ -217,7 +217,7 @@ export var useRadioStore = defineStore('radio', {
           var recentMap = await getRecentPlayedMap()
           var unplayed = selectRadioTracks(tracks, recentMap, { allowFallback: false })
 
-          if (options.params && unplayed.length === 0) {
+          if (options.params && unplayed.length < RADIO_SIZE) {
             var extra = await this.api.getRandomTracks(options.params)
 
             if (extra && extra.length && !options.allowExcluded) {
@@ -410,7 +410,7 @@ export var useRadioStore = defineStore('radio', {
     shuffleAlbumSort: async function(sort) {
       await withLoader(this, async function() {
         var albums = filterAlbumsExcludingArtists(await this.api.getAlbums(sort, 50))
-        var picked = this.pickRandom(albums, 10)
+        var picked = this.pickRandom(albums, 15)
         var tracks = await this.tracksFromAlbums(picked)
 
         if (tracks.length) {
@@ -446,7 +446,7 @@ export var useRadioStore = defineStore('radio', {
     shuffleFavouriteAlbums: async function() {
       await withLoader(this, async function() {
         var favourites = await this.api.getFavourites()
-        var picked = this.pickRandom(filterAlbumsExcludingArtists(favourites.albums), 10)
+        var picked = this.pickRandom(filterAlbumsExcludingArtists(favourites.albums), 15)
         var tracks = []
 
         if (picked.length) {
@@ -499,7 +499,7 @@ export var useRadioStore = defineStore('radio', {
       await withLoader(this, async function() {
         var self = this
         var playlists = await this.api.getPlaylists()
-        var selected = playlists.slice(0, 5)
+        var selected = playlists.slice(0, 10)
         var tracks = []
 
         async function next(index) {

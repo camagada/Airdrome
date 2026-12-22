@@ -2588,6 +2588,41 @@ test('selectRadioTracks merges local/server/session history, deduplicates, and p
   clearSessionPlayedTracks()
 })
 
+test('radio generates at least 100 tracks when sufficient unplayed tracks exist', async function() {
+  var fs = await import('node:fs')
+  var path = await import('node:path')
+  var radioSource = fs.readFileSync(path.resolve('src/player/radio.js'), 'utf8')
+  var sizeMatch = radioSource.match(/RADIO_SIZE\s*=\s*(\d+)/)
+  assert.ok(sizeMatch, 'RADIO_SIZE should be defined in src/player/radio.js')
+  var radioSize = Number(sizeMatch[1])
+  assert.ok(radioSize >= 100, 'RADIO_SIZE should be at least 100, got ' + radioSize)
+
+  var fetchMatch = radioSource.match(/RADIO_FETCH_SIZE\s*=\s*Math\.max\(RADIO_SIZE\s*\*\s*(\d+),\s*(\d+)\)/)
+  assert.ok(fetchMatch, 'RADIO_FETCH_SIZE should be defined with sufficient headroom')
+  var fetchSize = Math.max(radioSize * Number(fetchMatch[1]), Number(fetchMatch[2]))
+  assert.ok(fetchSize >= 300, 'RADIO_FETCH_SIZE should be at least 300, got ' + fetchSize)
+
+  // Simulate a 300-track fetch pool where 120 tracks were played in the last 15 days
+  // and 180 tracks are unplayed: selection must return at least 100 unplayed tracks.
+  var nowMs = Date.now()
+  var playedMap = new Map()
+  var pool = []
+  for (var i = 0; i < 300; i++) {
+    var id = 'track-' + i
+    pool.push({ id: id, title: 'Track ' + i })
+    if (i < 120) {
+      playedMap.set(id, nowMs - (i + 1) * 3600 * 1000)
+    }
+  }
+
+  var selected = selectRadioTracks(pool, playedMap, { limit: radioSize })
+  assert.equal(selected.length, radioSize)
+  assert.ok(selected.length >= 100)
+  for (var j = 0; j < selected.length; j++) {
+    assert.equal(playedMap.has(selected[j].id), false)
+  }
+})
+
 test('theme interface scale helpers return runtime defaults and normalize values', function() {
   assert.deepEqual(INTERFACE_SCALES, [85, 90, 95, 100, 110])
   assert.equal(getDefaultInterfaceScale(true), 90)
