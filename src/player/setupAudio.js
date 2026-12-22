@@ -13,6 +13,7 @@ import { selectAudioCodec, shouldTriggerPrebuffer } from './prebuffer'
 import { claimSession, onPlaybackStopped, onUnload } from './session'
 import { connectClient } from './connect'
 import { recordPlay } from '@/shared/libraryDb'
+import { recordSessionPlayedTrack } from './radioHistoryFilter'
 
 var mediaSession = navigator.mediaSession
 var isMobile = matchMedia('(pointer: coarse)').matches && navigator.maxTouchPoints > 0
@@ -158,6 +159,8 @@ export async function setupAudio(playerStore, mainStore) {
       coverArt: coverArt
     }
 
+    recordSessionPlayedTrack(track.id, entry.playedAt)
+
     recordPlay(entry).catch(function(err) {
       console.warn('[Playback] failed to record playHistory', err)
     })
@@ -262,6 +265,10 @@ export async function setupAudio(playerStore, mainStore) {
     playTime = Date.now()
     playerStore.setMediaSessionPosition()
     playerStore.setMediaSessionState('playing')
+
+    if (playerStore.track && playerStore.track.id) {
+      recordSessionPlayedTrack(playerStore.track.id)
+    }
 
     if (usePlaybackReport) {
       startSession()
@@ -671,6 +678,7 @@ export async function setupAudio(playerStore, mainStore) {
       : null
 
     scrobbling = trackId
+    recordTrackPlay(targetTrack)
 
     try {
       await playerStore.api.scrobble(trackId)
@@ -680,7 +688,6 @@ export async function setupAudio(playerStore, mainStore) {
       }
 
       playerStore.scrobbleCount += 1
-      recordTrackPlay(targetTrack)
     } catch (error) {
       console.warn('[Scrobble] failed', error)
       // Do not retry on every tick for this track.

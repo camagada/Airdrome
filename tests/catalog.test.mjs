@@ -105,7 +105,14 @@ import {
   RADIO_RECENT_PLAY_DAYS,
   RADIO_RECENT_PLAY_WINDOW_MS,
   buildRecentlyPlayedTrackIdSet,
-  filterRecentlyPlayedTracks
+  buildRecentlyPlayedMap,
+  mergePlayedMaps,
+  recordSessionPlayedTrack,
+  getSessionPlayedMap,
+  clearSessionPlayedTracks,
+  deduplicateTracks,
+  filterRecentlyPlayedTracks,
+  selectRadioTracks
 } from '../src/player/radioHistoryFilter.js'
 import {
   INTERFACE_SCALES,
@@ -2510,7 +2517,75 @@ test('radioHistoryFilter excludes tracks played in the last 15 days and falls ba
   assert.deepEqual(buildRecentlyPlayedTrackIdSet(null, sinceMs).size, 0)
   assert.deepEqual(filterRecentlyPlayedTracks([], recentSet), [])
   assert.deepEqual(filterRecentlyPlayedTracks(null, recentSet), [])
-  assert.deepEqual(filterRecentlyPlayedTracks(tracks, null), tracks)
+  assert.equal(filterRecentlyPlayedTracks(tracks, null), tracks)
+})
+
+test('selectRadioTracks merges local/server/session history, deduplicates, and prioritizes oldest on fallback', function() {
+  clearSessionPlayedTracks()
+  var nowMs = new Date(2026, 11, 22, 12, 0, 0).getTime()
+  var dayMs = 24 * 60 * 60 * 1000
+  var sinceMs = nowMs - RADIO_RECENT_PLAY_WINDOW_MS
+
+  // Local history has t1 played 3 days ago; server history has t2 played 1 day ago (numeric id)
+  var localMap = buildRecentlyPlayedMap([
+    { trackId: 't1', playedAt: nowMs - 3 * dayMs },
+    { trackId: 't-old', playedAt: nowMs - 20 * dayMs }
+  ], sinceMs)
+  var serverMap = buildRecentlyPlayedMap([
+    { trackId: 2, playedAt: nowMs - 1 * dayMs }
+  ], sinceMs)
+
+  // Session map immediately records a just-played/skipped track t3
+  recordSessionPlayedTrack('t3', nowMs - 5000)
+  var sessionMap = getSessionPlayedMap(sinceMs)
+
+  var merged = mergePlayedMaps([localMap, serverMap, sessionMap])
+  assert.equal(merged.has('t1'), true)
+  assert.equal(merged.has('2'), true)
+  assert.equal(merged.has('t3'), true)
+  assert.equal(merged.has('t-old'), false)
+
+  // Deduplicates tracks and excludes queue items + recently played tracks
+  var pool = [
+    { id: 't1', title: 'Played 3d ago' },
+    { id: 2, title: 'Played on another device 1d ago' },
+    { id: 't3', title: 'Played in current session' },
+    { id: 't-queued', title: 'Already in queue' },
+    { id: 't-old', title: 'Played 20d ago' },
+    { id: 't-new', title: 'Never played' },
+    { id: 't-new', title: 'Duplicate never played' }
+  ]
+
+  assert.deepEqual(
+    deduplicateTracks(pool).map(function(t) { return String(t.id) }),
+    ['t1', '2', 't3', 't-queued', 't-old', 't-new']
+  )
+
+  var selected = selectRadioTracks(pool, merged, {
+    excludeIds: new Set(['t-queued']),
+    limit: 50
+  })
+  assert.deepEqual(
+    selected.map(function(t) { return String(t.id) }),
+    ['t-old', 't-new']
+  )
+
+  // When ALL candidates were played within 15 days, fallback orders oldest playedAt first
+  var onlyRecentPool = [
+    { id: 't3', title: 'Just now' },
+    { id: 2, title: '1d ago' },
+    { id: 't1', title: '3d ago' }
+  ]
+  assert.deepEqual(
+    selectRadioTracks(onlyRecentPool, merged, { allowFallback: false }),
+    []
+  )
+  assert.deepEqual(
+    selectRadioTracks(onlyRecentPool, merged).map(function(t) { return String(t.id) }),
+    ['t1', '2', 't3']
+  )
+
+  clearSessionPlayedTracks()
 })
 
 test('theme interface scale helpers return runtime defaults and normalize values', function() {

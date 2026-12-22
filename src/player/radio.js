@@ -14,29 +14,51 @@ import {
   filterArtistsExcludingArtists
 } from '@/library/artistAutoExclude'
 import { getPlayHistorySince } from '@/shared/libraryDb'
+import { connectClient } from './connect'
 import {
   RADIO_RECENT_PLAY_WINDOW_MS,
-  buildRecentlyPlayedTrackIdSet,
-  filterRecentlyPlayedTracks
+  buildRecentlyPlayedMap,
+  mergePlayedMaps,
+  getSessionPlayedMap,
+  deduplicateTracks,
+  selectRadioTracks
 } from './radioHistoryFilter'
 
 /** Number of tracks a radio queues (initial queue and extensions). */
 var RADIO_SIZE = 50
+/** Larger fetch pool so 15-day history filtering still leaves enough unplayed tracks. */
+var RADIO_FETCH_SIZE = Math.max(RADIO_SIZE * 4, 200)
 
 /**
- * Load track IDs played within the radio exclusion window.
- * Fails silently so IndexedDB errors never break radio playback.
+ * Load a merged map of `trackId -> latest playedAt` within the 15-day radio
+ * exclusion window from local IndexedDB, Connect server history, and the
+ * in-memory session map. Fails silently on storage/network errors.
  *
- * @returns {Promise<Set<string>>}
+ * @returns {Promise<Map<string, number>>}
  */
-async function getRecentPlayedIdSet() {
+async function getRecentPlayedMap() {
+  var sinceMs = Date.now() - RADIO_RECENT_PLAY_WINDOW_MS
+  var sessionMap = getSessionPlayedMap(sinceMs)
+
   try {
-    var sinceMs = Date.now() - RADIO_RECENT_PLAY_WINDOW_MS
-    var history = await getPlayHistorySince(sinceMs)
-    return buildRecentlyPlayedTrackIdSet(history, sinceMs)
+    var results = await Promise.allSettled([
+      getPlayHistorySince(sinceMs),
+      connectClient && typeof connectClient.getPlayHistorySince === 'function'
+        ? connectClient.getPlayHistorySince(sinceMs)
+        : Promise.resolve(null)
+    ])
+
+    var localHistory = results[0].status === 'fulfilled' ? results[0].value : []
+    var remoteHistory = results[1].status === 'fulfilled' ? results[1].value : []
+
+    return mergePlayedMaps([
+      buildRecentlyPlayedMap(localHistory, sinceMs),
+      buildRecentlyPlayedMap(remoteHistory, sinceMs),
+      sessionMap
+    ])
   } catch (error) {
     console.warn('Radio: failed to load recent play history', error)
-    return new Set()
+    return sessionMap
   }
 }
 
@@ -107,12 +129,14 @@ export var useRadioStore = defineStore('radio', {
      * @param {Track[]} next
      * @returns {Track[]}
      */
-    takeUpToX: function(acc, next) {
-      if (acc.length >= RADIO_SIZE) {
+    takeUpToX: function(acc, next, max) {
+      var cap = Number.isFinite(max) ? max : RADIO_SIZE
+
+      if (acc.length >= cap) {
         return acc
       }
 
-      var remaining = RADIO_SIZE - acc.length
+      var remaining = cap - acc.length
       return acc.concat(next.slice(0, remaining))
     },
 
@@ -167,6 +191,7 @@ export var useRadioStore = defineStore('radio', {
      * @returns {Promise<void>}
      */
     playRandomOrTracks: async function(options) {
+      var self = this
       var loader = useLoader()
       var playerStore = usePlayerStore()
       var shouldRoute = false
@@ -189,14 +214,32 @@ export var useRadioStore = defineStore('radio', {
         }
 
         if (tracks && tracks.length) {
-          var recentIds = await getRecentPlayedIdSet()
-          tracks = filterRecentlyPlayedTracks(tracks, recentIds)
-        }
+          var recentMap = await getRecentPlayedMap()
+          var unplayed = selectRadioTracks(tracks, recentMap, { allowFallback: false })
 
-        if (tracks && tracks.length) {
-          var randomized = this.shuffleTracks(tracks).slice(0, RADIO_SIZE)
-          await playerStore.playNow(randomized)
-          shouldRoute = true
+          if (options.params && unplayed.length === 0) {
+            var extra = await this.api.getRandomTracks(options.params)
+
+            if (extra && extra.length && !options.allowExcluded) {
+              extra = filterTracksExcludingArtists(extra)
+            }
+
+            if (extra && extra.length) {
+              tracks = deduplicateTracks(tracks.concat(extra))
+            }
+          }
+
+          var randomized = selectRadioTracks(tracks, recentMap, {
+            limit: RADIO_SIZE,
+            shuffleFn: function(list) {
+              return self.shuffleTracks(list)
+            }
+          })
+
+          if (randomized.length) {
+            await playerStore.playNow(randomized)
+            shouldRoute = true
+          }
         }
       } catch (error) {
         loader.hideLoading()
@@ -251,6 +294,7 @@ export var useRadioStore = defineStore('radio', {
      * @returns {Promise<boolean>}
      */
     extendQueue: async function(track, size) {
+      var self = this
       var playerStore = usePlayerStore()
       var radioSize = RADIO_SIZE
 
@@ -269,29 +313,26 @@ export var useRadioStore = defineStore('radio', {
         return false
       }
 
-      var fetchSize = Math.max(radioSize * 2, 100)
+      var fetchSize = Math.max(radioSize * 4, RADIO_FETCH_SIZE)
       var random = filterTracksExcludingArtists(
         await this.api.getRandomTracks({ genre: genre, size: fetchSize })
       )
       var queued = new Set()
 
       for (var i = 0; i < playerStore.queue.length; i++) {
-        queued.add(playerStore.queue[i].id)
-      }
-
-      var fresh = []
-      var source = random || []
-
-      for (var j = 0; j < source.length; j++) {
-        if (!queued.has(source[j].id)) {
-          fresh.push(source[j])
+        if (playerStore.queue[i] && playerStore.queue[i].id != null) {
+          queued.add(String(playerStore.queue[i].id).trim())
         }
       }
 
-      if (fresh.length) {
-        var recentIds = await getRecentPlayedIdSet()
-        fresh = filterRecentlyPlayedTracks(fresh, recentIds).slice(0, radioSize)
-      }
+      var recentMap = await getRecentPlayedMap()
+      var fresh = selectRadioTracks(random || [], recentMap, {
+        excludeIds: queued,
+        limit: radioSize,
+        shuffleFn: function(list) {
+          return self.shuffleTracks(list)
+        }
+      })
 
       if (!fresh.length) {
         return false
@@ -311,7 +352,7 @@ export var useRadioStore = defineStore('radio', {
      */
     shuffleGenre: async function(genreId) {
       await this.playRandomOrTracks({
-        params: { genre: genreId, size: Math.max(RADIO_SIZE * 2, 100) }
+        params: { genre: genreId, size: RADIO_FETCH_SIZE }
       })
     },
 
@@ -321,7 +362,7 @@ export var useRadioStore = defineStore('radio', {
      */
     shuffleMood: async function(genreName) {
       await this.playRandomOrTracks({
-        params: { genre: genreName, size: Math.max(RADIO_SIZE * 2, 100) }
+        params: { genre: genreName, size: RADIO_FETCH_SIZE }
       })
     },
 
@@ -329,11 +370,12 @@ export var useRadioStore = defineStore('radio', {
      * @returns {Promise<void>}
      */
     luckyRadio: async function() {
-      await this.playRandomOrTracks({ params: { size: Math.max(RADIO_SIZE * 2, 100) } })
+      await this.playRandomOrTracks({ params: { size: RADIO_FETCH_SIZE } })
     },
 
     /**
-     * Fetch full albums and collect up to RADIO_SIZE tracks from them.
+     * Fetch full albums and collect up to RADIO_FETCH_SIZE tracks from them
+     * so 15-day history filtering still leaves a full radio queue.
      *
      * @param {Album[]} albums
      * @returns {Promise<Track[]>}
@@ -343,14 +385,14 @@ export var useRadioStore = defineStore('radio', {
       var tracks = []
 
       async function next(index) {
-        if (index >= albums.length || tracks.length >= RADIO_SIZE) {
+        if (index >= albums.length || tracks.length >= RADIO_FETCH_SIZE) {
           return tracks
         }
 
         var album = await self.api.getAlbumDetails(albums[index].id)
 
         if (album.tracks && album.tracks.length) {
-          tracks = self.takeUpToX(tracks, album.tracks)
+          tracks = self.takeUpToX(tracks, album.tracks, RADIO_FETCH_SIZE)
         }
 
         return next(index + 1)
@@ -429,20 +471,20 @@ export var useRadioStore = defineStore('radio', {
 
         if (artists.length) {
           async function next(index) {
-            if (index >= artists.length || tracks.length >= RADIO_SIZE) {
+            if (index >= artists.length || tracks.length >= RADIO_FETCH_SIZE) {
               return tracks
             }
 
             var iterator = self.api.getTracksByArtist(artists[index].id)
-            var artistTracks = await collectArtistTracks(iterator, 20)
-            tracks = tracks.concat(artistTracks.slice(0, 20))
+            var artistTracks = await collectArtistTracks(iterator, 40)
+            tracks = tracks.concat(artistTracks.slice(0, 40))
             return next(index + 1)
           }
 
           tracks = await next(0)
         }
 
-        var capped = tracks.slice(0, RADIO_SIZE)
+        var capped = tracks.slice(0, RADIO_FETCH_SIZE)
 
         if (capped.length) {
           await self.playRandomOrTracks({ tracks: capped })
@@ -461,14 +503,14 @@ export var useRadioStore = defineStore('radio', {
         var tracks = []
 
         async function next(index) {
-          if (index >= selected.length || tracks.length >= RADIO_SIZE) {
+          if (index >= selected.length || tracks.length >= RADIO_FETCH_SIZE) {
             return tracks
           }
 
           var playlist = await self.api.getPlaylist(selected[index].id)
 
           if (playlist.tracks && playlist.tracks.length) {
-            tracks = self.takeUpToX(tracks, playlist.tracks)
+            tracks = self.takeUpToX(tracks, playlist.tracks, RADIO_FETCH_SIZE)
           }
 
           return next(index + 1)
@@ -489,7 +531,7 @@ export var useRadioStore = defineStore('radio', {
     shuffleArtist: async function(artistId) {
       await withLoader(this, async function() {
         var iterator = this.api.getTracksByArtist(artistId)
-        var tracks = await collectArtistTracks(iterator, RADIO_SIZE)
+        var tracks = await collectArtistTracks(iterator, RADIO_FETCH_SIZE)
         await this.playRandomOrTracks({ tracks: tracks, allowExcluded: true })
       })
     },
@@ -499,7 +541,7 @@ export var useRadioStore = defineStore('radio', {
      * @returns {Promise<void>}
      */
     radioArtist: async function(artistId) {
-      var tracks = await this.api.getSimilarTracksByArtist(artistId, RADIO_SIZE)
+      var tracks = await this.api.getSimilarTracksByArtist(artistId, RADIO_FETCH_SIZE)
       await this.playRandomOrTracks({ tracks: tracks })
     },
 
@@ -513,7 +555,7 @@ export var useRadioStore = defineStore('radio', {
         return
       }
 
-      var similarTracks = await this.api.getSimilarTracksByArtist(artists[0].id, RADIO_SIZE)
+      var similarTracks = await this.api.getSimilarTracksByArtist(artists[0].id, RADIO_FETCH_SIZE)
 
       if (similarTracks && similarTracks.length) {
         await this.playRandomOrTracks({ tracks: similarTracks })
