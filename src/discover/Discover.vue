@@ -176,6 +176,8 @@
       </div>
       <AlbumList :items="result.most" tile-size="140" allow-h-scroll @favourite-added="onFavouriteAdded" />
     </div>
+
+    <ListeningStatsCard :refresh-trigger="player.scrobbleCount" />
   </div>
 </template>
 
@@ -186,6 +188,7 @@
   import PlaylistList from '@/library/playlist/PlaylistList.vue'
   import ArtistList from '@/library/artist/ArtistList.vue'
   import TrackTiles from '@/library/track/TrackTiles.vue'
+  import ListeningStatsCard from '@/discover/ListeningStatsCard.vue'
   import { orderBy } from 'lodash-es'
   import { reloadToken } from '@/shared/reload'
   import { useRadioStore } from '@/player/radio'
@@ -204,6 +207,7 @@
       ArtistList: ArtistList,
       PlaylistList: PlaylistList,
       TrackTiles: TrackTiles,
+      ListeningStatsCard: ListeningStatsCard,
     },
 
     directives: {
@@ -608,6 +612,7 @@
       })
 
       return {
+        player: player,
         result: result,
         favartists: favartists,
         favalbums: favalbums,

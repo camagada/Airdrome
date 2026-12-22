@@ -12,6 +12,7 @@ import { shouldTriggerCrossfade } from './crossfade'
 import { selectAudioCodec, shouldTriggerPrebuffer } from './prebuffer'
 import { claimSession, onPlaybackStopped, onUnload } from './session'
 import { connectClient } from './connect'
+import { recordPlay } from '@/shared/libraryDb'
 
 var mediaSession = navigator.mediaSession
 var isMobile = matchMedia('(pointer: coarse)').matches && navigator.maxTouchPoints > 0
@@ -125,9 +126,40 @@ export async function setupAudio(playerStore, mainStore) {
 
   var usePlaybackReport = playerStore.api.supportsPlaybackReport()
   var reportedTrackId = null
+  var reportedTrack = null
   var reportedDurationMs = 0
   var lastPositionMs = 0
   var heartbeatTimer = undefined
+
+  /**
+   * Persist a qualified play in IndexedDB without interrupting playback on error.
+   *
+   * @param {Object|null} track
+   * @returns {void}
+   */
+  function recordTrackPlay(track) {
+    if (!track || !track.id) {
+      return
+    }
+
+    var primaryArtist = track.artists && track.artists[0] ? track.artists[0] : null
+    var artistId = primaryArtist && primaryArtist.id ? primaryArtist.id : (track.artistId || null)
+    var artistName = primaryArtist && primaryArtist.name ? primaryArtist.name : (track.artist || '')
+    var coverArt = track.coverArt || track.albumId || null
+
+    recordPlay({
+      playedAt: Date.now(),
+      trackId: track.id,
+      title: track.title || '',
+      albumId: track.albumId || null,
+      albumName: track.album || '',
+      artistId: artistId,
+      artistName: artistName,
+      coverArt: coverArt
+    }).catch(function(err) {
+      console.warn('[Playback] failed to record playHistory', err)
+    })
+  }
 
   /**
    * @param {'starting'|'playing'|'paused'|'stopped'} state
@@ -163,9 +195,11 @@ export async function setupAudio(playerStore, mainStore) {
 
     if (positionMs >= Math.min(reportedDurationMs / 2, 240000)) {
       playerStore.scrobbleCount += 1
+      recordTrackPlay(reportedTrack)
     }
 
     reportedTrackId = null
+    reportedTrack = null
     reportedDurationMs = 0
 
     if (heartbeatTimer) {
@@ -196,6 +230,7 @@ export async function setupAudio(playerStore, mainStore) {
     endSession(lastPositionMs)
 
     reportedTrackId = track.id
+    reportedTrack = track
     reportedDurationMs = (track.duration || 0) * 1000
     lastPositionMs = 0
 
@@ -627,6 +662,10 @@ export async function setupAudio(playerStore, mainStore) {
       return
     }
 
+    var targetTrack = playerStore.track && playerStore.track.id === trackId
+      ? playerStore.track
+      : null
+
     scrobbling = trackId
 
     try {
@@ -637,6 +676,7 @@ export async function setupAudio(playerStore, mainStore) {
       }
 
       playerStore.scrobbleCount += 1
+      recordTrackPlay(targetTrack)
     } catch (error) {
       console.warn('[Scrobble] failed', error)
       // Do not retry on every tick for this track.

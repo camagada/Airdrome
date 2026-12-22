@@ -5,7 +5,7 @@
 // and async/await instead of promise chains.
 
 var DB_NAME = 'library-cache-v1'
-var DB_VERSION = 1
+var DB_VERSION = 2
 
 var dbPromise = null
 
@@ -47,6 +47,14 @@ export function openLibraryDb() {
 
       if (!db.objectStoreNames.contains('meta')) {
         db.createObjectStore('meta', { keyPath: 'key' })
+      }
+
+      if (!db.objectStoreNames.contains('playHistory')) {
+        var playHistoryStore = db.createObjectStore('playHistory', {
+          keyPath: 'id',
+          autoIncrement: true
+        })
+        playHistoryStore.createIndex('playedAt', 'playedAt', { unique: false })
       }
     }
 
@@ -404,4 +412,58 @@ export async function clearLibraryDb() {
     tx.objectStore('genres').clear()
     tx.objectStore('meta').clear()
   })
+}
+
+/**
+ * Persist a playback history record in `playHistory`.
+ *
+ * @param {{
+ *   playedAt?: number,
+ *   trackId: string,
+ *   title?: string,
+ *   albumId?: string|null,
+ *   albumName?: string|null,
+ *   artistId?: string|null,
+ *   artistName?: string|null,
+ *   coverArt?: string|null
+ * }} entry
+ * @returns {Promise<void>}
+ */
+export async function recordPlay(entry) {
+  if (!entry || !entry.trackId) {
+    return
+  }
+
+  var record = {
+    playedAt: Number.isFinite(entry.playedAt) ? entry.playedAt : Date.now(),
+    trackId: String(entry.trackId),
+    title: entry.title ? String(entry.title) : '',
+    albumId: entry.albumId ? String(entry.albumId) : null,
+    albumName: entry.albumName ? String(entry.albumName) : '',
+    artistId: entry.artistId ? String(entry.artistId) : null,
+    artistName: entry.artistName ? String(entry.artistName) : '',
+    coverArt: entry.coverArt ? String(entry.coverArt) : null
+  }
+
+  await withTx('playHistory', 'readwrite', function(tx) {
+    tx.objectStore('playHistory').add(record)
+  })
+}
+
+/**
+ * Return all play history records at or after `sinceMs`, ordered by `playedAt`.
+ *
+ * @param {number} sinceMs
+ * @returns {Promise<Array<Object>>}
+ */
+export async function getPlayHistorySince(sinceMs) {
+  var lower = Number.isFinite(sinceMs) ? sinceMs : 0
+  var range = IDBKeyRange.lowerBound(lower)
+
+  var result = await withTx('playHistory', 'readonly', function(tx) {
+    var index = tx.objectStore('playHistory').index('playedAt')
+    return reqToPromise(index.getAll(range))
+  })
+
+  return result || []
 }

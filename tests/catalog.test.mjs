@@ -91,6 +91,11 @@ import {
   connectState
 } from '../src/player/connect.js'
 import {
+  computeListeningStats,
+  getListeningWindowStart,
+  buildSmoothChartPath
+} from '../src/discover/listeningStats.js'
+import {
   queueAlbumTracks,
   queueArtistTopTracks,
   queueSingleTrack,
@@ -2273,3 +2278,141 @@ test('artistAutoExclude persists blocked artists, filters automatic mixes, and p
     refreshExcludedArtistsFromStorage()
   }
 })
+
+test('computeListeningStats aggregates 7-day window, busiest day, top items and empty state', function() {
+  var nowMs = new Date(2026, 11, 22, 15, 0, 0).getTime()
+
+  // Empty state
+  var emptyStats = computeListeningStats([], { nowMs: nowMs, days: 7, locale: 'pt-BR' })
+  assert.equal(emptyStats.totalPlays, 0)
+  assert.equal(emptyStats.averagePerDay, 0)
+  assert.equal(emptyStats.busiestDay, null)
+  assert.equal(emptyStats.topArtist, null)
+  assert.equal(emptyStats.topAlbum, null)
+  assert.equal(emptyStats.topTrack, null)
+  assert.equal(emptyStats.dailySeries.length, 7)
+  assert.equal(emptyStats.dailySeries[0].dateKey, '2026-12-16')
+  assert.equal(emptyStats.dailySeries[6].dateKey, '2026-12-22')
+
+  var windowStart = getListeningWindowStart(nowMs, 7)
+  assert.equal(windowStart, new Date(2026, 11, 16, 0, 0, 0).getTime())
+
+  var sunMs = new Date(2026, 11, 20, 14, 0, 0).getTime()
+  var monMs = new Date(2026, 11, 21, 10, 0, 0).getTime()
+  var tueMs = new Date(2026, 11, 22, 9, 0, 0).getTime()
+  var oldMs = new Date(2026, 11, 10, 12, 0, 0).getTime()
+
+  var records = [
+    // Outside 7-day window (must be ignored)
+    {
+      playedAt: oldMs,
+      trackId: 't-old',
+      title: 'Old Song',
+      albumId: 'alb-old',
+      albumName: 'Old Album',
+      artistId: 'art-old',
+      artistName: 'Old Artist',
+      coverArt: 'cov-old'
+    },
+    // Sunday (3 plays)
+    {
+      playedAt: sunMs,
+      trackId: 't-1',
+      title: 'Break Your Heart',
+      albumId: 'alb-1',
+      albumName: 'Enfrente',
+      artistId: 'art-1',
+      artistName: 'CPM 22',
+      coverArt: 'cov-1'
+    },
+    {
+      playedAt: sunMs + 1000,
+      trackId: 't-1',
+      title: 'Break Your Heart',
+      albumId: 'alb-1',
+      albumName: 'Enfrente',
+      artistId: 'art-1',
+      artistName: 'CPM 22',
+      coverArt: 'cov-1'
+    },
+    {
+      playedAt: sunMs + 2000,
+      trackId: 't-2',
+      title: 'Um Minuto',
+      albumId: 'alb-1',
+      albumName: 'Enfrente',
+      artistId: 'art-1',
+      artistName: 'CPM 22',
+      coverArt: 'cov-1'
+    },
+    // Monday (1 play)
+    {
+      playedAt: monMs,
+      trackId: 't-3',
+      title: 'Outra Faixa',
+      albumId: 'alb-2',
+      albumName: 'Acustico',
+      artistId: 'art-2',
+      artistName: 'Outra Banda',
+      coverArt: 'cov-2'
+    },
+    // Today (1 play)
+    {
+      playedAt: tueMs,
+      trackId: 't-1',
+      title: 'Break Your Heart',
+      albumId: 'alb-1',
+      albumName: 'Enfrente',
+      artistId: 'art-1',
+      artistName: 'CPM 22',
+      coverArt: 'cov-1'
+    }
+  ]
+
+  var stats = computeListeningStats(records, { nowMs: nowMs, days: 7, locale: 'pt-BR' })
+  assert.equal(stats.totalPlays, 5)
+  assert.equal(stats.averagePerDay, 1)
+  assert.equal(stats.busiestDay.dateKey, '2026-12-20')
+  assert.equal(stats.busiestDay.count, 3)
+  assert.equal(stats.busiestDay.label, 'dom.')
+  assert.ok(stats.busiestDay.fullDate.indexOf('20') !== -1)
+
+  assert.deepEqual(stats.topArtist, {
+    id: 'art-1',
+    name: 'CPM 22',
+    coverArt: 'cov-1',
+    count: 4
+  })
+  assert.deepEqual(stats.topAlbum, {
+    id: 'alb-1',
+    name: 'Enfrente',
+    coverArt: 'cov-1',
+    count: 4
+  })
+  assert.deepEqual(stats.topTrack, {
+    id: 't-1',
+    name: 'Break Your Heart',
+    coverArt: 'cov-1',
+    count: 3
+  })
+
+  // Daily series is chronological and sums to totalPlays
+  var sum = 0
+  for (var i = 0; i < stats.dailySeries.length; i++) {
+    sum += stats.dailySeries[i].count
+  }
+  assert.equal(sum, 5)
+  assert.equal(stats.dailySeries[4].count, 3)
+  assert.equal(stats.dailySeries[5].count, 1)
+  assert.equal(stats.dailySeries[6].count, 1)
+
+  // Smooth chart SVG path builder
+  assert.equal(buildSmoothChartPath([]), '')
+  var path = buildSmoothChartPath([
+    { x: 16, y: 138 },
+    { x: 144, y: 40 },
+    { x: 272, y: 100 }
+  ])
+  assert.ok(path.startsWith('M 16.0 138.0 C '))
+})
+
