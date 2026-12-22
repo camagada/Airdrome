@@ -1,6 +1,6 @@
 [package]
 name = "airdrome"
-version = "7.4.2"
+version = "7.4.3"
 description = "Airdrome music player"
 authors = ["Airdrome"]
 edition = "2021"
