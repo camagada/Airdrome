@@ -117,6 +117,7 @@ import {
   parseGithubRelease,
   checkForUpdates,
   performAutoUpdate,
+  isPwaMode,
   UPDATE_CACHE_KEY
 } from '../src/shared/updateCheck.js'
 import {
@@ -3280,5 +3281,32 @@ test('regression: connectClient recordPlay and getPlayHistorySince handle WS, HT
     connectState.enabled = origEnabled
     connectState.accountKey = origAccount
   }
+})
+
+test('isPwaMode detects standalone, window-controls-overlay, iOS standalone, Android TWA and missing globals', function() {
+  var noMatchWin = {
+    matchMedia: function() { return { matches: false } },
+    navigator: { standalone: false }
+  }
+  assert.equal(isPwaMode(noMatchWin, { referrer: 'https://airdrome.example.com/' }), false)
+
+  assert.equal(isPwaMode({
+    matchMedia: function(q) { return { matches: q === '(display-mode: standalone)' } }
+  }, { referrer: '' }), true)
+
+  assert.equal(isPwaMode({
+    matchMedia: function(q) { return { matches: q === '(display-mode: window-controls-overlay)' } }
+  }, { referrer: '' }), true)
+
+  assert.equal(isPwaMode({
+    matchMedia: function() { return { matches: false } },
+    navigator: { standalone: true }
+  }, { referrer: '' }), true)
+
+  assert.equal(isPwaMode(noMatchWin, { referrer: 'android-app://com.airdrome.twa' }), true)
+
+  // Missing window / document / matchMedia / navigator
+  assert.equal(isPwaMode(null, null), false)
+  assert.equal(isPwaMode({}, {}), false)
 })
 

@@ -70,7 +70,7 @@
     </div>
 
     <div class="top-nav-right">
-      <div ref="updateWrapper" class="update-menu-wrap">
+      <div v-if="!isPwa" ref="updateWrapper" class="update-menu-wrap">
         <button
           v-longpress-tooltip
           type="button"
@@ -260,7 +260,7 @@
   import SearchForm from '@/library/search/SearchForm.vue'
   import { useMainStore } from '@/shared/store'
   import { usePlayerStore } from '@/player/store'
-  import { checkForUpdates, getInstalledVersion, performAutoUpdate } from '@/shared/updateCheck'
+  import { checkForUpdates, getInstalledVersion, isPwaMode, performAutoUpdate } from '@/shared/updateCheck'
 
   export default defineComponent({
     components: {
@@ -301,6 +301,7 @@
         router.forward()
       }
 
+      var isPwa = ref(isPwaMode())
       var showUpdatePopover = ref(false)
       var checkingUpdate = ref(false)
       var isUpdating = ref(false)
@@ -477,13 +478,51 @@
         }
       }
 
+      var displayModeQueries = []
+
+      function onDisplayModeChange() {
+        isPwa.value = isPwaMode()
+        if (isPwa.value) {
+          showUpdatePopover.value = false
+        }
+      }
+
       onMounted(function () {
         document.addEventListener('click', onDocumentClick)
-        runUpdateCheck(false)
+
+        if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+          var queries = ['(display-mode: standalone)', '(display-mode: window-controls-overlay)']
+          for (var i = 0; i < queries.length; i += 1) {
+            var mql = window.matchMedia(queries[i])
+            if (mql) {
+              if (typeof mql.addEventListener === 'function') {
+                mql.addEventListener('change', onDisplayModeChange)
+                displayModeQueries.push({ mql: mql, modern: true })
+              } else if (typeof mql.addListener === 'function') {
+                mql.addListener(onDisplayModeChange)
+                displayModeQueries.push({ mql: mql, modern: false })
+              }
+            }
+          }
+        }
+
+        if (!isPwa.value) {
+          runUpdateCheck(false)
+        }
       })
 
       onBeforeUnmount(function () {
         document.removeEventListener('click', onDocumentClick)
+
+        for (var i = 0; i < displayModeQueries.length; i += 1) {
+          var entry = displayModeQueries[i]
+          if (entry.modern && typeof entry.mql.removeEventListener === 'function') {
+            entry.mql.removeEventListener('change', onDisplayModeChange)
+          } else if (!entry.modern && typeof entry.mql.removeListener === 'function') {
+            entry.mql.removeListener(onDisplayModeChange)
+          }
+        }
+        displayModeQueries = []
       })
 
       return {
@@ -494,6 +533,7 @@
         goHome: goHome,
         goBack: goBack,
         goForward: goForward,
+        isPwa: isPwa,
         updateWrapper: updateWrapper,
         showUpdatePopover: showUpdatePopover,
         checkingUpdate: checkingUpdate,

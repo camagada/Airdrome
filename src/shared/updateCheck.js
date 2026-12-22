@@ -8,6 +8,38 @@ export var UPDATE_CACHE_KEY = 'airdrome_update_check_v1'
 export var UPDATE_CHECK_TTL_MS = 30 * 60 * 1000
 
 /**
+ * Detect whether the app is running as an installed PWA (standalone,
+ * window-controls-overlay, iOS Safari standalone, or Android TWA).
+ *
+ * @param {Object|null} [win]
+ * @param {Object|null} [doc]
+ * @returns {boolean}
+ */
+export function isPwaMode(win, doc) {
+  var w = win !== undefined ? win : (typeof window !== 'undefined' ? window : null)
+  var d = doc !== undefined ? doc : (typeof document !== 'undefined' ? document : null)
+
+  if (w && typeof w.matchMedia === 'function') {
+    var standaloneMql = w.matchMedia('(display-mode: standalone)')
+    var wcoMql = w.matchMedia('(display-mode: window-controls-overlay)')
+
+    if ((standaloneMql && standaloneMql.matches === true) || (wcoMql && wcoMql.matches === true)) {
+      return true
+    }
+  }
+
+  if (w && w.navigator && w.navigator.standalone === true) {
+    return true
+  }
+
+  if (d && typeof d.referrer === 'string' && d.referrer.indexOf('android-app://') === 0) {
+    return true
+  }
+
+  return false
+}
+
+/**
  * Return the installed application version.
  *
  * @returns {string}
