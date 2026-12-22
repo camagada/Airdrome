@@ -107,6 +107,18 @@ import {
   normalizeInterfaceScale
 } from '../src/shared/theme.js'
 import {
+  parseSemver,
+  compareSemver,
+  isNewerVersion,
+  parseGithubRelease,
+  checkForUpdates
+} from '../src/shared/updateCheck.js'
+import {
+  cleanupAudioElement,
+  releaseAudioPipeline,
+  commitPipelineAfterFade
+} from '../src/player/audioCleanup.js'
+import {
   queueAlbumTracks,
   queueArtistTopTracks,
   queueSingleTrack,
@@ -2490,5 +2502,182 @@ test('theme interface scale helpers return runtime defaults and normalize values
   assert.equal(normalizeInterfaceScale(null, 90), 90)
   assert.equal(normalizeInterfaceScale('invalid', 100), 100)
   assert.equal(normalizeInterfaceScale('invalid', 'invalid'), 100)
+})
+
+test('updateCheck compares semver, parses GitHub releases and caches checks', async function() {
+  assert.deepEqual(parseSemver('v7.4.2'), [7, 4, 2])
+  assert.deepEqual(parseSemver('7.5'), [7, 5, 0])
+  assert.equal(parseSemver('invalid'), null)
+
+  assert.equal(compareSemver('v7.5.0', '7.4.2'), 1)
+  assert.equal(compareSemver('7.4.2', 'v7.4.2'), 0)
+  assert.equal(compareSemver('7.4.1', '7.4.2'), -1)
+  assert.equal(isNewerVersion('v7.5.0', '7.4.2'), true)
+  assert.equal(isNewerVersion('7.4.2', '7.4.2'), false)
+
+  var parsed = parseGithubRelease({
+    tag_name: 'v7.5.0',
+    name: 'Airdrome v7.5.0',
+    body: 'Release notes here',
+    html_url: 'https://github.com/camagada/Airdrome/releases/tag/v7.5.0',
+    published_at: '2026-12-22T12:00:00Z'
+  })
+  assert.equal(parsed.version, '7.5.0')
+  assert.equal(parsed.tagName, 'v7.5.0')
+  assert.equal(parseGithubRelease({}), null)
+
+  var storeMap = {}
+  var memStorage = {
+    getItem: function(k) { return Object.prototype.hasOwnProperty.call(storeMap, k) ? storeMap[k] : null },
+    setItem: function(k, v) { storeMap[k] = String(v) }
+  }
+  var fetchCalls = 0
+  var fakeFetch = async function() {
+    fetchCalls += 1
+    return {
+      ok: true,
+      status: 200,
+      json: async function() {
+        return {
+          tag_name: 'v7.5.0',
+          name: 'v7.5.0',
+          body: 'Bug fixes',
+          html_url: 'https://github.com/camagada/Airdrome/releases/tag/v7.5.0'
+        }
+      }
+    }
+  }
+
+  var r1 = await checkForUpdates({
+    currentVersion: '7.4.2',
+    repo: 'camagada/Airdrome',
+    storage: memStorage,
+    fetchImpl: fakeFetch,
+    nowMs: 1000
+  })
+  assert.equal(r1.status, 'update-available')
+  assert.equal(r1.hasUpdate, true)
+  assert.equal(r1.fromCache, false)
+  assert.equal(fetchCalls, 1)
+
+  // Within TTL uses cache without calling fetch
+  var r2 = await checkForUpdates({
+    currentVersion: '7.4.2',
+    repo: 'camagada/Airdrome',
+    storage: memStorage,
+    fetchImpl: fakeFetch,
+    nowMs: 2000
+  })
+  assert.equal(r2.fromCache, true)
+  assert.equal(fetchCalls, 1)
+
+  // Force bypasses cache
+  var r3 = await checkForUpdates({
+    currentVersion: '7.5.0',
+    repo: 'camagada/Airdrome',
+    force: true,
+    storage: memStorage,
+    fetchImpl: fakeFetch,
+    nowMs: 3000
+  })
+  assert.equal(r3.fromCache, false)
+  assert.equal(r3.status, 'up-to-date')
+  assert.equal(fetchCalls, 2)
+
+  // Network error returns error status gracefully
+  var rErr = await checkForUpdates({
+    currentVersion: '7.4.2',
+    force: true,
+    storage: memStorage,
+    fetchImpl: async function() { throw new Error('offline') }
+  })
+  assert.equal(rErr.status, 'error')
+  assert.equal(rErr.hasUpdate, false)
+})
+
+test('audioCleanup cancels stale loadTrack after fadeOut and disposes previous audio immediately', async function() {
+  function makeFakeAudio(src) {
+    var el = {
+      src: src,
+      volume: 1,
+      paused: false,
+      pauseCalls: 0,
+      loadCalls: 0,
+      removedSrc: false,
+      pause: function() { el.paused = true; el.pauseCalls += 1 },
+      load: function() { el.loadCalls += 1 },
+      removeAttribute: function(attr) {
+        if (attr === 'src') {
+          el.removedSrc = true
+        }
+      }
+    }
+    return el
+  }
+
+  // Immediate cleanup pauses, zeroes volume, clears src and calls load()
+  var oldAudio = makeFakeAudio('https://example.com/old.mp3')
+  cleanupAudioElement(oldAudio)
+  assert.equal(oldAudio.pauseCalls, 1)
+  assert.equal(oldAudio.volume, 0)
+  assert.equal(oldAudio.src, '')
+  assert.equal(oldAudio.removedSrc, true)
+  assert.equal(oldAudio.loadCalls, 1)
+
+  // releaseAudioPipeline pauses/clears and invokes dispose() on desktop
+  var desktopAudio = makeFakeAudio('https://example.com/desktop.mp3')
+  var disposedCount = 0
+  releaseAudioPipeline({
+    audio: desktopAudio,
+    dispose: function() {
+      disposedCount += 1
+      desktopAudio.src = ''
+      desktopAudio.load()
+    }
+  }, false)
+  assert.equal(desktopAudio.pauseCalls, 1)
+  assert.equal(desktopAudio.volume, 0)
+  assert.equal(desktopAudio.removedSrc, true)
+  assert.equal(disposedCount, 1)
+
+  // Stale fadeOut is cancelled by changeToken and disposes the stale nextPipeline
+  var replaced = []
+  var fakeController = {
+    changeToken: 1,
+    replacePipeline: function(p) {
+      replaced.push(p)
+    }
+  }
+
+  var staleAudio = makeFakeAudio('https://example.com/t2.mp3')
+  var staleDisposed = 0
+  var stalePipeline = {
+    audio: staleAudio,
+    dispose: function() { staleDisposed += 1 }
+  }
+
+  var releaseFade
+  var fadePromise = new Promise(function(resolve) {
+    releaseFade = resolve
+  })
+
+  var pendingCommit = commitPipelineAfterFade(fakeController, 1, stalePipeline, fadePromise, false)
+
+  // Newer track bumps changeToken while fadeOut is still running
+  fakeController.changeToken = 2
+  releaseFade()
+
+  var didCommit = await pendingCommit
+  assert.equal(didCommit, false)
+  assert.equal(replaced.length, 0)
+  assert.equal(staleDisposed, 1)
+  assert.equal(staleAudio.pauseCalls, 1)
+  assert.equal(staleAudio.volume, 0)
+
+  // Current token commits normally
+  var activePipeline = { audio: makeFakeAudio('https://example.com/t3.mp3'), dispose: function() {} }
+  var didCommitCurrent = await commitPipelineAfterFade(fakeController, 2, activePipeline, null, false)
+  assert.equal(didCommitCurrent, true)
+  assert.deepEqual(replaced, [activePipeline])
 })
 

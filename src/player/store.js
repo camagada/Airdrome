@@ -143,6 +143,8 @@ async function extendRadioQueue(track) {
 // Pinia store
 // ---------------------------------------------------------------------------
 
+var transitionToken = 0
+
 export var usePlayerStore = defineStore('player', {
   // -------------------------------------------------------------------------
   // State
@@ -575,6 +577,7 @@ export var usePlayerStore = defineStore('player', {
       var useFade = fade !== false
 
       if (this.hasNext || this.repeat) {
+        var token = ++transitionToken
         this.inTransition = true
         this.setQueueIndex(this.queueIndex + 1)
 
@@ -583,12 +586,21 @@ export var usePlayerStore = defineStore('player', {
             fade: useFade,
             crossfade: crossfadeDuration
           })
-          this.inTransition = false
+
+          if (token === transitionToken) {
+            this.inTransition = false
+          }
+
           await sleep(200)
-          this.setMediaSessionPosition()
-          this.setMediaSessionState()
+
+          if (token === transitionToken) {
+            this.setMediaSessionPosition()
+            this.setMediaSessionState()
+          }
         } catch (error) {
-          this.inTransition = false
+          if (token === transitionToken) {
+            this.inTransition = false
+          }
           throw error
         }
 
@@ -613,17 +625,27 @@ export var usePlayerStore = defineStore('player', {
         return this.seek(0, options)
       }
 
+      var token = ++transitionToken
       this.inTransition = true
       this.setQueueIndex(this.queueIndex - 1)
 
       try {
         await this.loadTrack({ fade: true })
-        this.inTransition = false
+
+        if (token === transitionToken) {
+          this.inTransition = false
+        }
+
         await sleep(200)
-        this.setMediaSessionPosition()
-        this.setMediaSessionState()
+
+        if (token === transitionToken) {
+          this.setMediaSessionPosition()
+          this.setMediaSessionState()
+        }
       } catch (error) {
-        this.inTransition = false
+        if (token === transitionToken) {
+          this.inTransition = false
+        }
         throw error
       }
     },

@@ -3,13 +3,15 @@ import vue from '@vitejs/plugin-vue'
 import { fileURLToPath, URL } from 'node:url'
 import autoprefixer from 'autoprefixer'
 import { execSync } from 'node:child_process'
+import fs from 'node:fs'
 import { VitePWA } from 'vite-plugin-pwa'
 
 export default defineConfig(() => {
   const buildDate = new Date().toISOString()
   let buildVersion = 'dev'
   const basePath = process.env.BASE_PATH ?? '/'
-  const appVersion = process.env.VERSION
+  const pkg = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
+  const appVersion = process.env.VERSION || pkg.version
 
   try {
     buildVersion = execSync('git describe --tags --always', { encoding: 'utf8' }).trim()

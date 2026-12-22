@@ -70,6 +70,81 @@
     </div>
 
     <div class="top-nav-right">
+      <div ref="updateWrapper" class="update-menu-wrap">
+        <button
+          v-longpress-tooltip
+          type="button"
+          class="top-icon-btn update-btn"
+          :class="{ 'has-update': updateInfo.hasUpdate, active: showUpdatePopover }"
+          :title="updateInfo.hasUpdate ? 'Atualização disponível' : 'Verificar atualizações'"
+          aria-label="Verificar atualizações"
+          :aria-expanded="showUpdatePopover"
+          @click="toggleUpdatePopover"
+        >
+          <Icon icon="download" />
+          <span v-if="updateInfo.hasUpdate" class="update-dot" aria-hidden="true" />
+        </button>
+
+        <div
+          v-if="showUpdatePopover"
+          class="update-popover"
+          role="dialog"
+          aria-label="Atualizações do Airdrome"
+        >
+          <div class="update-popover-header">
+            <span class="update-popover-title">Atualizações</span>
+            <span
+              class="update-status-badge"
+              :class="'status-' + (checkingUpdate ? 'checking' : updateInfo.status)"
+            >
+              <template v-if="checkingUpdate">Verificando...</template>
+              <template v-else-if="updateInfo.status === 'update-available'">Disponível</template>
+              <template v-else-if="updateInfo.status === 'up-to-date'">Atualizado</template>
+              <template v-else>Offline / Erro</template>
+            </span>
+          </div>
+
+          <div class="update-versions">
+            <div class="update-version-row">
+              <span>Instalada</span>
+              <strong>v{{ updateInfo.currentVersion }}</strong>
+            </div>
+            <div v-if="updateInfo.latestVersion" class="update-version-row">
+              <span>GitHub</span>
+              <strong>v{{ updateInfo.latestVersion }}</strong>
+            </div>
+          </div>
+
+          <div v-if="updateInfo.status === 'error'" class="update-error-msg">
+            Não foi possível consultar o GitHub ({{ updateInfo.error || 'offline' }}).
+          </div>
+
+          <div v-else-if="releaseSummary" class="update-notes">
+            {{ releaseSummary }}
+          </div>
+
+          <div class="update-popover-actions">
+            <button
+              type="button"
+              class="btn btn-sm btn-outline-secondary"
+              :disabled="checkingUpdate"
+              @click="runUpdateCheck(true)"
+            >
+              {{ checkingUpdate ? 'Verificando...' : 'Verificar' }}
+            </button>
+            <a
+              v-if="updateInfo.release && updateInfo.release.htmlUrl"
+              :href="updateInfo.release.htmlUrl"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="btn btn-sm btn-primary"
+            >
+              Abrir release
+            </a>
+          </div>
+        </div>
+      </div>
+
       <button
         v-if="store.username"
         v-longpress-tooltip
@@ -86,11 +161,12 @@
 </template>
 
 <script>
-  import { defineComponent, computed } from 'vue'
+  import { defineComponent, computed, ref, onMounted, onBeforeUnmount } from 'vue'
   import { useRoute, useRouter } from 'vue-router'
   import SearchForm from '@/library/search/SearchForm.vue'
   import { useMainStore } from '@/shared/store'
   import { usePlayerStore } from '@/player/store'
+  import { checkForUpdates, getInstalledVersion } from '@/shared/updateCheck'
 
   export default defineComponent({
     components: {
@@ -131,6 +207,72 @@
         router.forward()
       }
 
+      var showUpdatePopover = ref(false)
+      var checkingUpdate = ref(false)
+      var updateWrapper = ref(null)
+      var updateInfo = ref({
+        status: 'up-to-date',
+        hasUpdate: false,
+        currentVersion: getInstalledVersion(),
+        latestVersion: null,
+        release: null,
+        error: null
+      })
+
+      var releaseSummary = computed(function () {
+        if (!updateInfo.value.release || !updateInfo.value.release.body) {
+          return ''
+        }
+
+        var text = updateInfo.value.release.body.trim()
+        if (text.length > 260) {
+          return text.slice(0, 260) + '...'
+        }
+
+        return text
+      })
+
+      async function runUpdateCheck(force) {
+        if (checkingUpdate.value) {
+          return
+        }
+
+        checkingUpdate.value = true
+
+        try {
+          updateInfo.value = await checkForUpdates({ force: Boolean(force) })
+        } finally {
+          checkingUpdate.value = false
+        }
+      }
+
+      function toggleUpdatePopover() {
+        showUpdatePopover.value = !showUpdatePopover.value
+
+        if (showUpdatePopover.value && !updateInfo.value.latestVersion && !checkingUpdate.value) {
+          runUpdateCheck(false)
+        }
+      }
+
+      function onDocumentClick(event) {
+        if (!showUpdatePopover.value || !updateWrapper.value) {
+          return
+        }
+
+        if (!updateWrapper.value.contains(event.target)) {
+          showUpdatePopover.value = false
+        }
+      }
+
+      onMounted(function () {
+        document.addEventListener('click', onDocumentClick)
+        runUpdateCheck(false)
+      })
+
+      onBeforeUnmount(function () {
+        document.removeEventListener('click', onDocumentClick)
+      })
+
       return {
         store: store,
         isPlaying: isPlaying,
@@ -139,6 +281,13 @@
         goHome: goHome,
         goBack: goBack,
         goForward: goForward,
+        updateWrapper: updateWrapper,
+        showUpdatePopover: showUpdatePopover,
+        checkingUpdate: checkingUpdate,
+        updateInfo: updateInfo,
+        releaseSummary: releaseSummary,
+        toggleUpdatePopover: toggleUpdatePopover,
+        runUpdateCheck: runUpdateCheck,
       }
     },
   })
@@ -252,6 +401,137 @@
   .top-icon-btn.active {
     background: rgba(255, 255, 255, 0.1);
     color: var(--theme-text);
+  }
+
+  .update-menu-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .update-btn {
+    position: relative;
+  }
+
+  .update-btn.has-update {
+    color: #4ade80;
+    background: rgba(74, 222, 128, 0.12);
+    border-color: rgba(74, 222, 128, 0.3);
+  }
+
+  .update-dot {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #22c55e;
+    box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.7);
+    animation: update-pulse 1.8s infinite;
+  }
+
+  @keyframes update-pulse {
+    0% {
+      box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.7);
+    }
+    70% {
+      box-shadow: 0 0 0 6px rgba(34, 197, 94, 0);
+    }
+    100% {
+      box-shadow: 0 0 0 0 rgba(34, 197, 94, 0);
+    }
+  }
+
+  .update-popover {
+    position: absolute;
+    top: calc(100% + 10px);
+    right: 0;
+    width: 280px;
+    background: var(--theme-elevation-1);
+    border: 1px solid var(--theme-border-strong);
+    border-radius: var(--theme-radius-md);
+    box-shadow: var(--theme-shadow-2);
+    padding: 14px;
+    z-index: 1100;
+    color: var(--theme-text);
+    font-size: 13px;
+  }
+
+  .update-popover-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+
+  .update-popover-title {
+    font-weight: 700;
+    font-size: 13px;
+  }
+
+  .update-status-badge {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--theme-elevation-2);
+    color: var(--theme-text-muted);
+  }
+
+  .update-status-badge.status-update-available {
+    background: rgba(34, 197, 94, 0.16);
+    color: #4ade80;
+  }
+
+  .update-status-badge.status-error {
+    background: rgba(239, 68, 68, 0.16);
+    color: #f87171;
+  }
+
+  .update-versions {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 8px 10px;
+    border-radius: var(--theme-radius-sm);
+    background: var(--theme-elevation-2);
+    margin-bottom: 10px;
+  }
+
+  .update-version-row {
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+    color: var(--theme-text-muted);
+  }
+
+  .update-version-row strong {
+    color: var(--theme-text);
+  }
+
+  .update-notes {
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--theme-text-muted);
+    max-height: 110px;
+    overflow-y: auto;
+    margin-bottom: 10px;
+    white-space: pre-line;
+  }
+
+  .update-error-msg {
+    font-size: 12px;
+    color: #f87171;
+    margin-bottom: 10px;
+  }
+
+  .update-popover-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
   }
 
   .spinning {
