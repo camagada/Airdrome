@@ -96,7 +96,9 @@ import {
 } from '../src/player/connect.js'
 import {
   computeListeningStats,
+  computeExtendedListeningStats,
   getListeningWindowStart,
+  normalizeListeningPeriod,
   buildSmoothChartPath
 } from '../src/discover/listeningStats.js'
 import {
@@ -3308,5 +3310,122 @@ test('isPwaMode detects standalone, window-controls-overlay, iOS standalone, And
   // Missing window / document / matchMedia / navigator
   assert.equal(isPwaMode(null, null), false)
   assert.equal(isPwaMode({}, {}), false)
+})
+
+test('listeningStats supports 7d, 30d, 1y, all periods and computeExtendedListeningStats', function() {
+  assert.equal(normalizeListeningPeriod('30d'), '30d')
+  assert.equal(normalizeListeningPeriod('1Y'), '1y')
+  assert.equal(normalizeListeningPeriod('ALL'), 'all')
+  assert.equal(normalizeListeningPeriod('bad'), '7d')
+
+  var nowMs = new Date(2026, 11, 22, 19, 0, 0).getTime()
+  assert.equal(getListeningWindowStart(nowMs, 'all'), 0)
+
+  var dayMs = 24 * 60 * 60 * 1000
+  var records = [
+    {
+      playedAt: new Date(2026, 11, 21, 18, 30, 0).getTime(),
+      trackId: 't1',
+      title: 'Track 1',
+      albumId: 'alb1',
+      albumName: 'Album 1',
+      artistId: 'art1',
+      artistName: 'CPM 22',
+      coverArt: 'cov1'
+    },
+    {
+      playedAt: new Date(2026, 11, 21, 19, 10, 0).getTime(),
+      trackId: 't1',
+      title: 'Track 1',
+      albumId: 'alb1',
+      albumName: 'Album 1',
+      artistId: 'art1',
+      artistName: 'CPM 22',
+      coverArt: 'cov1'
+    },
+    {
+      playedAt: nowMs - 20 * dayMs,
+      trackId: 't2',
+      title: 'Track 2',
+      albumId: 'alb2',
+      albumName: 'Album 2',
+      artistId: 'art2',
+      artistName: 'Radiohead',
+      coverArt: 'cov2'
+    },
+    {
+      playedAt: nowMs - 120 * dayMs,
+      trackId: 't3',
+      title: 'Track 3',
+      albumId: 'alb2',
+      albumName: 'Album 2',
+      artistId: 'art2',
+      artistName: 'Radiohead',
+      coverArt: 'cov2'
+    },
+    {
+      playedAt: new Date(2024, 5, 10, 15, 0, 0).getTime(),
+      trackId: 't4',
+      title: 'Track 4',
+      albumId: 'alb3',
+      albumName: 'Old Album',
+      artistId: 'art3',
+      artistName: 'Skank',
+      coverArt: 'cov3'
+    }
+  ]
+
+  var s7 = computeListeningStats(records, { nowMs: nowMs, period: '7d' })
+  assert.equal(s7.eyebrow, 'LAST 7 DAYS')
+  assert.equal(s7.totalPlays, 2)
+  assert.equal(s7.dailySeries.length, 7)
+
+  var s30 = computeListeningStats(records, { nowMs: nowMs, period: '30d' })
+  assert.equal(s30.eyebrow, 'LAST 30 DAYS')
+  assert.equal(s30.totalPlays, 3)
+  assert.equal(s30.dailySeries.length, 6)
+
+  var s1y = computeListeningStats(records, { nowMs: nowMs, period: '1y' })
+  assert.equal(s1y.eyebrow, 'LAST 1 YEAR')
+  assert.equal(s1y.totalPlays, 4)
+  assert.equal(s1y.dailySeries.length, 12)
+
+  var sAll = computeListeningStats(records, { nowMs: nowMs, period: 'all' })
+  assert.equal(sAll.eyebrow, 'ALL TIME')
+  assert.equal(sAll.totalPlays, 5)
+  assert.deepEqual(
+    sAll.dailySeries.map(function(b) { return b.label }),
+    ['2024', '2025', '2026']
+  )
+
+  var catalog = {
+    tracksById: {
+      t1: { id: 't1', duration: 180 },
+      t2: { id: 't2', duration: 240 },
+      t3: { id: 't3', duration: 240 },
+      t4: { id: 't4', duration: 200 }
+    },
+    albumsById: {
+      alb1: { id: 'alb1', year: 2022, genres: [{ name: 'punk' }] },
+      alb2: { id: 'alb2', year: 1997, genres: [{ name: 'rock' }] },
+      alb3: { id: 'alb3', year: 1996, genres: [{ name: 'rock' }] }
+    },
+    playlists: [{ id: 'pl1', name: 'Favorites', tracks: [{ id: 't1' }] }]
+  }
+
+  var ext = computeExtendedListeningStats(records, catalog, { nowMs: nowMs, period: 'all' })
+  assert.equal(ext.numberOneArtist.name, 'CPM 22')
+  assert.equal(ext.numberOneArtist.count, 2)
+  assert.equal(ext.topGenre.name, 'rock')
+  assert.equal(ext.topDecade.label, '1990s')
+  assert.equal(ext.mostPlayedTracks[0].name, 'Track 1')
+  assert.equal(ext.topTables.playlists[0].name, 'Favorites')
+  assert.equal(ext.topTables.playlists[0].count, 2)
+
+  // Empty state
+  var extEmpty = computeExtendedListeningStats([], catalog, { nowMs: nowMs, period: '7d' })
+  assert.equal(extEmpty.base.totalPlays, 0)
+  assert.equal(extEmpty.numberOneArtist, null)
+  assert.equal(extEmpty.topGenre, null)
 })
 

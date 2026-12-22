@@ -1,24 +1,37 @@
 // ListeningStatsCard.vue
 <template>
   <section class="section-wrapper" aria-label="Listening activity">
-    <div class="d-flex align-items-center justify-content-between mb-3">
+    <div class="d-flex align-items-center justify-content-between mb-3 flex-wrap gap-3">
       <div class="d-inline-flex align-items-center">
         <Icon icon="most" class="title-color me-2" />
         <span class="section-title">Listening activity</span>
       </div>
+
+      <div class="listening-header-actions">
+        <PeriodSelect v-model="selectedPeriod" />
+        <router-link
+          :to="{ name: 'statistics', query: { period: selectedPeriod } }"
+          class="all-stats-btn text-decoration-none"
+        >
+          <span>All statistics</span>
+          <svg class="all-stats-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="9 18 15 12 9 6" />
+          </svg>
+        </router-link>
+      </div>
     </div>
 
     <div class="cockpit-stats-card">
-      <div class="stats-eyebrow">LAST 7 DAYS</div>
+      <div class="stats-eyebrow">{{ stats.eyebrow }}</div>
       <div class="stats-headline">
-        {{ stats.totalPlays }} {{ stats.totalPlays === 1 ? 'play' : 'plays' }}
+        {{ stats.totalPlays.toLocaleString() }} {{ stats.totalPlays === 1 ? 'play' : 'plays' }}
       </div>
       <p class="stats-subtitle">
         <template v-if="stats.totalPlays > 0 && stats.busiestDay">
           {{ stats.averagePerDay }} a day on average. {{ stats.busiestDay.fullDate }} was your busiest day.
         </template>
         <template v-else>
-          Sem reproduções registradas nos últimos 7 dias.
+          Sem reproduções registradas neste período.
         </template>
       </p>
 
@@ -132,6 +145,7 @@
     getListeningWindowStart,
     buildSmoothChartPath
   } from './listeningStats'
+  import PeriodSelect from './PeriodSelect.vue'
 
   var CHART_WIDTH = 800
   var CHART_HEIGHT = 138
@@ -147,7 +161,8 @@
 
   var api = inject('$api')
 
-  var stats = ref(computeListeningStats([]))
+  var selectedPeriod = ref('7d')
+  var stats = ref(computeListeningStats([], { period: '7d' }))
   var artistImageUrl = ref(null)
   var activeIndex = ref(null)
   var failedImages = ref({})
@@ -204,7 +219,7 @@
     var currentToken = ++loadToken
 
     try {
-      var sinceMs = getListeningWindowStart(Date.now(), 7)
+      var sinceMs = getListeningWindowStart(Date.now(), selectedPeriod.value)
       var records = null
 
       if (connectState.accountKey) {
@@ -219,7 +234,7 @@
         return
       }
 
-      var computedStats = computeListeningStats(records, { days: 7 })
+      var computedStats = computeListeningStats(records, { period: selectedPeriod.value })
       stats.value = computedStats
       failedImages.value = {}
       activeIndex.value = null
@@ -345,7 +360,7 @@
 
   watch(
     function() {
-      return props.refreshTrigger
+      return [props.refreshTrigger, selectedPeriod.value]
     },
     function() {
       loadStats()
@@ -354,6 +369,41 @@
 </script>
 
 <style scoped>
+  .listening-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+
+  .all-stats-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: transparent;
+    border: none;
+    color: var(--theme-text);
+    font-size: 13px;
+    font-weight: 600;
+    padding: 6px 4px;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: color 0.15s, transform 0.15s;
+  }
+
+  .all-stats-btn:hover {
+    color: var(--bs-primary);
+  }
+
+  .all-stats-arrow {
+    width: 14px;
+    height: 14px;
+    transition: transform 0.15s ease;
+  }
+
+  .all-stats-btn:hover .all-stats-arrow {
+    transform: translateX(2px);
+  }
   .cockpit-stats-card {
     position: relative;
     background:

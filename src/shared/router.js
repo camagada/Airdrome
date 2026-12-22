@@ -24,6 +24,10 @@ var Discover = function() {
   return import('@/discover/Discover.vue')
 }
 
+var StatisticsView = function() {
+  return import('@/discover/StatisticsView.vue')
+}
+
 var ArtistDetails = function() {
   return import('@/library/artist/ArtistDetails.vue')
 }
@@ -99,6 +103,11 @@ export function setupRouter(auth) {
         meta: {
           keepAlive: true
         }
+      },
+      {
+        path: '/statistics',
+        name: 'statistics',
+        component: StatisticsView
       },
       {
         name: 'login',
