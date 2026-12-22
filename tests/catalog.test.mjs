@@ -96,6 +96,12 @@ import {
   buildSmoothChartPath
 } from '../src/discover/listeningStats.js'
 import {
+  RADIO_RECENT_PLAY_DAYS,
+  RADIO_RECENT_PLAY_WINDOW_MS,
+  buildRecentlyPlayedTrackIdSet,
+  filterRecentlyPlayedTracks
+} from '../src/player/radioHistoryFilter.js'
+import {
   queueAlbumTracks,
   queueArtistTopTracks,
   queueSingleTrack,
@@ -2414,5 +2420,56 @@ test('computeListeningStats aggregates 7-day window, busiest day, top items and 
     { x: 272, y: 100 }
   ])
   assert.ok(path.startsWith('M 16.0 138.0 C '))
+})
+
+test('radioHistoryFilter excludes tracks played in the last 15 days and falls back safely', function() {
+  assert.equal(RADIO_RECENT_PLAY_DAYS, 15)
+  assert.equal(RADIO_RECENT_PLAY_WINDOW_MS, 15 * 24 * 60 * 60 * 1000)
+
+  var nowMs = new Date(2026, 11, 22, 12, 0, 0).getTime()
+  var sinceMs = nowMs - RADIO_RECENT_PLAY_WINDOW_MS
+  var dayMs = 24 * 60 * 60 * 1000
+
+  var history = [
+    { trackId: 't-recent-1', playedAt: nowMs - 2 * dayMs },
+    { trackId: 't-recent-2', playedAt: sinceMs + 1000 },
+    { trackId: 't-old', playedAt: nowMs - 16 * dayMs },
+    { trackId: null, playedAt: nowMs },
+    null
+  ]
+
+  var recentSet = buildRecentlyPlayedTrackIdSet(history, sinceMs)
+  assert.equal(recentSet.has('t-recent-1'), true)
+  assert.equal(recentSet.has('t-recent-2'), true)
+  assert.equal(recentSet.has('t-old'), false)
+  assert.equal(recentSet.size, 2)
+
+  var tracks = [
+    { id: 't-recent-1', title: 'Recent 1' },
+    { id: 't-old', title: 'Old Track' },
+    { id: 't-unplayed', title: 'Never Played' }
+  ]
+
+  // Excludes recent, keeps old (>15d) and unplayed
+  assert.deepEqual(
+    filterRecentlyPlayedTracks(tracks, recentSet).map(function(t) { return t.id }),
+    ['t-old', 't-unplayed']
+  )
+
+  // Fallback when all tracks were recently played
+  var allRecent = [
+    { id: 't-recent-1', title: 'Recent 1' },
+    { id: 't-recent-2', title: 'Recent 2' }
+  ]
+  assert.deepEqual(
+    filterRecentlyPlayedTracks(allRecent, recentSet).map(function(t) { return t.id }),
+    ['t-recent-1', 't-recent-2']
+  )
+
+  // Empty / invalid inputs
+  assert.deepEqual(buildRecentlyPlayedTrackIdSet(null, sinceMs).size, 0)
+  assert.deepEqual(filterRecentlyPlayedTracks([], recentSet), [])
+  assert.deepEqual(filterRecentlyPlayedTracks(null, recentSet), [])
+  assert.deepEqual(filterRecentlyPlayedTracks(tracks, null), tracks)
 })
 

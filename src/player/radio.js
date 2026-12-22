@@ -13,9 +13,32 @@ import {
   filterAlbumsExcludingArtists,
   filterArtistsExcludingArtists
 } from '@/library/artistAutoExclude'
+import { getPlayHistorySince } from '@/shared/libraryDb'
+import {
+  RADIO_RECENT_PLAY_WINDOW_MS,
+  buildRecentlyPlayedTrackIdSet,
+  filterRecentlyPlayedTracks
+} from './radioHistoryFilter'
 
 /** Number of tracks a radio queues (initial queue and extensions). */
 var RADIO_SIZE = 50
+
+/**
+ * Load track IDs played within the radio exclusion window.
+ * Fails silently so IndexedDB errors never break radio playback.
+ *
+ * @returns {Promise<Set<string>>}
+ */
+async function getRecentPlayedIdSet() {
+  try {
+    var sinceMs = Date.now() - RADIO_RECENT_PLAY_WINDOW_MS
+    var history = await getPlayHistorySince(sinceMs)
+    return buildRecentlyPlayedTrackIdSet(history, sinceMs)
+  } catch (error) {
+    console.warn('Radio: failed to load recent play history', error)
+    return new Set()
+  }
+}
 
 /**
  * @typedef {import('@/shared/api').Track} Track
@@ -166,7 +189,12 @@ export var useRadioStore = defineStore('radio', {
         }
 
         if (tracks && tracks.length) {
-          var randomized = this.shuffleTracks(tracks)
+          var recentIds = await getRecentPlayedIdSet()
+          tracks = filterRecentlyPlayedTracks(tracks, recentIds)
+        }
+
+        if (tracks && tracks.length) {
+          var randomized = this.shuffleTracks(tracks).slice(0, RADIO_SIZE)
           await playerStore.playNow(randomized)
           shouldRoute = true
         }
@@ -241,8 +269,9 @@ export var useRadioStore = defineStore('radio', {
         return false
       }
 
+      var fetchSize = Math.max(radioSize * 2, 100)
       var random = filterTracksExcludingArtists(
-        await this.api.getRandomTracks({ genre: genre, size: radioSize })
+        await this.api.getRandomTracks({ genre: genre, size: fetchSize })
       )
       var queued = new Set()
 
@@ -257,6 +286,11 @@ export var useRadioStore = defineStore('radio', {
         if (!queued.has(source[j].id)) {
           fresh.push(source[j])
         }
+      }
+
+      if (fresh.length) {
+        var recentIds = await getRecentPlayedIdSet()
+        fresh = filterRecentlyPlayedTracks(fresh, recentIds).slice(0, radioSize)
       }
 
       if (!fresh.length) {
@@ -277,7 +311,7 @@ export var useRadioStore = defineStore('radio', {
      */
     shuffleGenre: async function(genreId) {
       await this.playRandomOrTracks({
-        params: { genre: genreId, size: RADIO_SIZE }
+        params: { genre: genreId, size: Math.max(RADIO_SIZE * 2, 100) }
       })
     },
 
@@ -287,7 +321,7 @@ export var useRadioStore = defineStore('radio', {
      */
     shuffleMood: async function(genreName) {
       await this.playRandomOrTracks({
-        params: { genre: genreName, size: RADIO_SIZE }
+        params: { genre: genreName, size: Math.max(RADIO_SIZE * 2, 100) }
       })
     },
 
@@ -295,7 +329,7 @@ export var useRadioStore = defineStore('radio', {
      * @returns {Promise<void>}
      */
     luckyRadio: async function() {
-      await this.playRandomOrTracks({ params: { size: RADIO_SIZE } })
+      await this.playRandomOrTracks({ params: { size: Math.max(RADIO_SIZE * 2, 100) } })
     },
 
     /**
