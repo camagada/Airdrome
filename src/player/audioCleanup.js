@@ -86,3 +86,68 @@ export async function commitPipelineAfterFade(controller, token, nextPipeline, f
   controller.replacePipeline(nextPipeline)
   return true
 }
+
+/**
+ * Decide whether `audio.load()` should be called after attaching a pipeline.
+ * Avoids calling `audio.load()` on an already-preloaded buffer (which would
+ * discard buffered data and trigger extra network requests/stalls) and on
+ * reused iOS pipelines.
+ *
+ * @param {{ reusingIosPipeline: boolean, reusedPreloadedBuffer: boolean, readyState: number }} options
+ * @returns {boolean}
+ */
+export function shouldCallAudioLoad(options) {
+  if (!options) {
+    return true
+  }
+
+  if (options.reusingIosPipeline) {
+    return false
+  }
+
+  if (options.reusedPreloadedBuffer && options.readyState > 0) {
+    return false
+  }
+
+  return true
+}
+
+/**
+ * Restore active pipeline gain/volume to its audible target when a crossfade
+ * is cancelled before `onIncomingPlaying()` completes.
+ *
+ * @param {Object|null} pipeline
+ * @param {number} targetVolume
+ * @param {function(): number} [getCurrentTime]
+ * @returns {void}
+ */
+export function restorePipelineGain(pipeline, targetVolume, getCurrentTime) {
+  if (!pipeline) {
+    return
+  }
+
+  if (pipeline._fadeCancel) {
+    pipeline._fadeCancel.cancel()
+    pipeline._fadeCancel = null
+  }
+
+  if (pipeline.isDirect) {
+    if (pipeline.audio && Number.isFinite(targetVolume)) {
+      pipeline.audio.volume = targetVolume
+    }
+    return
+  }
+
+  if (pipeline.fadeNode && pipeline.fadeNode.gain) {
+    var gain = pipeline.fadeNode.gain
+    var now = typeof getCurrentTime === 'function' ? getCurrentTime() : 0
+
+    if (typeof gain.cancelScheduledValues === 'function') {
+      gain.cancelScheduledValues(0)
+    }
+    if (typeof gain.setValueAtTime === 'function') {
+      gain.setValueAtTime(1, now)
+    }
+    gain.value = 1
+  }
+}

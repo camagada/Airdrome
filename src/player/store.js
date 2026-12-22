@@ -91,14 +91,19 @@ async function executePrebufferedSwitch(store, targetTrack, applyQueueFn) {
       })
     },
     commitAndLoad: async function(loadOptions) {
+      var token = ++transitionToken
       store.inTransition = true
       applyQueueFn()
 
       try {
         await store.loadTrack(loadOptions)
-        store.inTransition = false
+        if (token === transitionToken) {
+          store.inTransition = false
+        }
       } catch (error) {
-        store.inTransition = false
+        if (token === transitionToken) {
+          store.inTransition = false
+        }
         throw error
       }
     },
@@ -577,6 +582,10 @@ export var usePlayerStore = defineStore('player', {
       var useFade = fade !== false
 
       if (this.hasNext || this.repeat) {
+        manualSwitchToken += 1
+        audio.cancelPrebuffer()
+        this.isBuffering = false
+
         var token = ++transitionToken
         this.inTransition = true
         this.setQueueIndex(this.queueIndex + 1)
@@ -624,6 +633,10 @@ export var usePlayerStore = defineStore('player', {
       if (this.currentTime > 3) {
         return this.seek(0, options)
       }
+
+      manualSwitchToken += 1
+      audio.cancelPrebuffer()
+      this.isBuffering = false
 
       var token = ++transitionToken
       this.inTransition = true

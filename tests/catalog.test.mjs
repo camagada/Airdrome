@@ -116,7 +116,9 @@ import {
 import {
   cleanupAudioElement,
   releaseAudioPipeline,
-  commitPipelineAfterFade
+  commitPipelineAfterFade,
+  shouldCallAudioLoad,
+  restorePipelineGain
 } from '../src/player/audioCleanup.js'
 import {
   queueAlbumTracks,
@@ -2679,5 +2681,37 @@ test('audioCleanup cancels stale loadTrack after fadeOut and disposes previous a
   var didCommitCurrent = await commitPipelineAfterFade(fakeController, 2, activePipeline, null, false)
   assert.equal(didCommitCurrent, true)
   assert.deepEqual(replaced, [activePipeline])
+
+  // shouldCallAudioLoad avoids discarding preloaded buffers and iOS reused pipelines
+  assert.equal(shouldCallAudioLoad({ reusingIosPipeline: false, reusedPreloadedBuffer: true, readyState: 3 }), false)
+  assert.equal(shouldCallAudioLoad({ reusingIosPipeline: true, reusedPreloadedBuffer: false, readyState: 0 }), false)
+  assert.equal(shouldCallAudioLoad({ reusingIosPipeline: false, reusedPreloadedBuffer: true, readyState: 0 }), true)
+  assert.equal(shouldCallAudioLoad({ reusingIosPipeline: false, reusedPreloadedBuffer: false, readyState: 0 }), true)
+
+  // restorePipelineGain restores gain from 0 to 1 when crossfade is cancelled
+  var cancelledFade = false
+  var scheduledValues = []
+  var webPipeline = {
+    isDirect: false,
+    _fadeCancel: { cancel: function() { cancelledFade = true } },
+    fadeNode: {
+      gain: {
+        value: 0,
+        cancelScheduledValues: function() { scheduledValues.push('cancel') },
+        setValueAtTime: function(v, t) { scheduledValues.push([v, t]) }
+      }
+    }
+  }
+  restorePipelineGain(webPipeline, 0.8, function() { return 12.5 })
+  assert.equal(cancelledFade, true)
+  assert.equal(webPipeline.fadeNode.gain.value, 1)
+  assert.deepEqual(scheduledValues, ['cancel', [1, 12.5]])
+
+  var directPipeline = {
+    isDirect: true,
+    audio: { volume: 0 }
+  }
+  restorePipelineGain(directPipeline, 0.75)
+  assert.equal(directPipeline.audio.volume, 0.75)
 })
 
