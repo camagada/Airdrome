@@ -25,3 +25,9 @@ yarn-error.log*
 /android-twa
 *.keystore
 *.jks
+
+# SQLite databases
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+server/play-history.sqlite

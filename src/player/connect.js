@@ -634,7 +634,7 @@ export function createConnectClient(deps) {
   }
 
   function recordPlay(entry) {
-    if (!connectState.accountKey || !entry || !entry.trackId) {
+    if (!connectState.enabled || !connectState.accountKey || !entry || !entry.trackId) {
       return Promise.resolve(false)
     }
 
@@ -647,11 +647,12 @@ export function createConnectClient(deps) {
     }
 
     var httpBase = resolveConnectHttpBaseUrl({ wsUrl: d.wsUrl })
-    if (!httpBase || typeof fetch === 'undefined') {
+    var fetchImpl = d.fetchImpl || (typeof fetch !== 'undefined' ? fetch : null)
+    if (!httpBase || !fetchImpl) {
       return Promise.resolve(false)
     }
 
-    return fetch(httpBase + '/play-history', {
+    return fetchImpl(httpBase + '/play-history', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -665,15 +666,42 @@ export function createConnectClient(deps) {
     })
   }
 
-  function getPlayHistorySince(sinceMs) {
-    if (!connectState.accountKey) {
+  function fetchPlayHistoryHttp(sinceMs) {
+    var httpBase = resolveConnectHttpBaseUrl({ wsUrl: d.wsUrl })
+    var fetchImpl = d.fetchImpl || (typeof fetch !== 'undefined' ? fetch : null)
+    if (!httpBase || !fetchImpl) {
       return Promise.resolve(null)
     }
 
+    var url = httpBase + '/play-history?accountKey=' +
+      encodeURIComponent(connectState.accountKey) +
+      '&sinceMs=' + encodeURIComponent(String(sinceMs))
+
+    return fetchImpl(url)
+      .then(function(res) {
+        if (!res || !res.ok) {
+          return null
+        }
+        return res.json()
+      })
+      .then(function(json) {
+        return json && Array.isArray(json.records) ? json.records : null
+      })
+      .catch(function() {
+        return null
+      })
+  }
+
+  async function getPlayHistorySince(sinceMs) {
+    if (!connectState.enabled || !connectState.accountKey) {
+      return null
+    }
+
     var lower = Number.isFinite(sinceMs) ? sinceMs : 0
+    var timeoutMs = Number.isFinite(d.historyTimeoutMs) ? d.historyTimeoutMs : 2500
 
     if (socket && socket.readyState === 1) {
-      return new Promise(function(resolve) {
+      var wsRecords = await new Promise(function(resolve) {
         historyReqSeq += 1
         var reqId = 'hist-' + historyReqSeq
         var timer = setTimeout(function() {
@@ -681,7 +709,7 @@ export function createConnectClient(deps) {
             pendingHistoryRequests.delete(reqId)
             resolve(null)
           }
-        }, 2500)
+        }, timeoutMs)
 
         pendingHistoryRequests.set(reqId, {
           timer: timer,
@@ -701,30 +729,13 @@ export function createConnectClient(deps) {
           resolve(null)
         }
       })
+
+      if (Array.isArray(wsRecords)) {
+        return wsRecords
+      }
     }
 
-    var httpBase = resolveConnectHttpBaseUrl({ wsUrl: d.wsUrl })
-    if (!httpBase || typeof fetch === 'undefined') {
-      return Promise.resolve(null)
-    }
-
-    var url = httpBase + '/play-history?accountKey=' +
-      encodeURIComponent(connectState.accountKey) +
-      '&sinceMs=' + encodeURIComponent(String(lower))
-
-    return fetch(url)
-      .then(function(res) {
-        if (!res || !res.ok) {
-          return null
-        }
-        return res.json()
-      })
-      .then(function(json) {
-        return json && Array.isArray(json.records) ? json.records : null
-      })
-      .catch(function() {
-        return null
-      })
+    return await fetchPlayHistoryHttp(lower)
   }
 
   function setRemoteTarget(deviceId) {

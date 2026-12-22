@@ -3065,9 +3065,24 @@ test('regression: playHistoryDb and connect-relay persist and isolate play histo
     var accountA = 'alice@https://music.example'
     var accountB = 'bob@https://music.example'
 
-    ws1.send(JSON.stringify({ type: 'register', accountKey: accountA, state: { deviceId: 'linux-1', deviceName: 'Linux' } }))
-    ws2.send(JSON.stringify({ type: 'register', accountKey: accountA, state: { deviceId: 'phone-1', deviceName: 'iPhone' } }))
-    wsOther.send(JSON.stringify({ type: 'register', accountKey: accountB, state: { deviceId: 'bob-1', deviceName: 'Bob' } }))
+    var aliceDevicesPromise = new Promise(function(resolve) {
+      ws2.onmessage = function(ev) {
+        var msg = JSON.parse(ev.data)
+        if (msg.type === 'devices' && Array.isArray(msg.devices) && msg.devices.length === 2) {
+          resolve(msg.devices)
+        }
+      }
+    })
+
+    ws1.send(JSON.stringify({ type: 'register', accountKey: accountA, deviceId: 'linux-1', deviceName: 'Linux' }))
+    ws2.send(JSON.stringify({ type: 'register', accountKey: accountA, deviceId: 'phone-1', deviceName: 'iPhone' }))
+    wsOther.send(JSON.stringify({ type: 'register', accountKey: accountB, deviceId: 'bob-1', deviceName: 'Bob' }))
+
+    var aliceDevices = await aliceDevicesPromise
+    assert.deepEqual(
+      aliceDevices.map(function(d) { return d.deviceId }).sort(),
+      ['linux-1', 'phone-1']
+    )
 
     var now = Date.now()
     // Device 1 records two plays (one recent, one old) for Alice, and Bob records one
@@ -3174,5 +3189,96 @@ test('regression: resolveConnectWsUrl avoids tauri.localhost and uses CONNECT_UR
     'http://192.168.1.50:8080/ws/connect'
   )
   assert.equal(normalizeConnectWsUrl('$CONNECT_URL'), '')
+})
+
+test('regression: connectClient recordPlay and getPlayHistorySince handle WS, HTTP fallback, timeout fallback and disabled state', async function() {
+  var origEnabled = connectState.enabled
+  var origAccount = connectState.accountKey
+  var sentWs = []
+  var httpCalls = []
+  var fakeWs = {
+    readyState: 1,
+    send: function(raw) { sentWs.push(JSON.parse(raw)) },
+    close: function() {}
+  }
+
+  var client = createConnectClient({
+    wsUrl: 'wss://airdrome.example.com/ws/connect',
+    historyTimeoutMs: 20,
+    createWebSocket: function() { return fakeWs },
+    fetchImpl: async function(url, init) {
+      httpCalls.push({ url: url, method: (init && init.method) || 'GET', body: init && init.body })
+      if (init && init.method === 'POST') {
+        return { ok: true, status: 201 }
+      }
+      if (url.indexOf('offline=1') !== -1) {
+        throw new Error('offline')
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async function() {
+          return { ok: true, records: [{ trackId: 't-http', playedAt: 500 }] }
+        }
+      }
+    }
+  })
+
+  try {
+    connectState.accountKey = 'alice@https://music.example'
+
+    // 1) Disabled state sends nothing (WS or HTTP)
+    connectState.enabled = false
+    assert.equal(await client.recordPlay({ trackId: 't-1' }), false)
+    assert.equal(await client.getPlayHistorySince(100), null)
+    assert.equal(sentWs.length, 0)
+    assert.equal(httpCalls.length, 0)
+
+    // 2) Enabled + WS connected: recordPlay and getPlayHistorySince use WS
+    connectState.enabled = true
+    client.openConnection()
+    fakeWs.onopen()
+    sentWs.length = 0
+
+    assert.equal(await client.recordPlay({ trackId: 't-ws', playedAt: 200 }), true)
+    assert.equal(sentWs[0].type, 'play')
+    assert.equal(sentWs[0].entry.trackId, 't-ws')
+
+    var histPromise = client.getPlayHistorySince(100)
+    var reqMsg = sentWs[1]
+    assert.equal(reqMsg.type, 'getPlayHistory')
+    client.handleMessage(JSON.stringify({
+      type: 'playHistory',
+      requestId: reqMsg.requestId,
+      records: [{ trackId: 't-ws', playedAt: 200 }]
+    }))
+    var wsHist = await histPromise
+    assert.deepEqual(wsHist, [{ trackId: 't-ws', playedAt: 200 }])
+    assert.equal(httpCalls.length, 0)
+
+    // 3) WS timeout falls back to HTTP GET
+    var timeoutHist = await client.getPlayHistorySince(100)
+    assert.deepEqual(timeoutHist, [{ trackId: 't-http', playedAt: 500 }])
+    assert.equal(httpCalls.length, 1)
+    assert.equal(httpCalls[0].method, 'GET')
+
+    // 4) Disconnected falls back to HTTP POST and HTTP GET
+    client.disconnect()
+    connectState.enabled = true
+    connectState.accountKey = 'alice@https://music.example'
+    assert.equal(await client.recordPlay({ trackId: 't-off', playedAt: 300 }), true)
+    assert.equal(httpCalls[1].method, 'POST')
+
+    // 5) Server offline returns null so ListeningStatsCard can fall back to local IndexedDB
+    var offlineClient = createConnectClient({
+      wsUrl: 'wss://airdrome.example.com/ws/connect?offline=1',
+      fetchImpl: async function() { throw new Error('network down') }
+    })
+    assert.equal(await offlineClient.getPlayHistorySince(100), null)
+  } finally {
+    client.disconnect()
+    connectState.enabled = origEnabled
+    connectState.accountKey = origAccount
+  }
 })
 
