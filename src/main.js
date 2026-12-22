@@ -26,7 +26,7 @@ import '@/css/main.scss'
 import 'bootstrap/dist/js/bootstrap.bundle.min.js'
 import wheelScroll from '@/shared/wheelscroll'
 import { longPressTooltip } from '@/shared/tooltips'
-import { applyTheme } from '@/shared/theme'
+import { applyTheme, setupInterfaceScale } from '@/shared/theme'
 
 import '@/shared/debugLog'
 
@@ -174,6 +174,7 @@ function setupServiceWorker() {
  */
 async function bootstrapApp() {
   setupTheme()
+  setupInterfaceScale('__TAURI_INTERNALS__' in window)
 
   var context = createApplication()
   var app = context.app

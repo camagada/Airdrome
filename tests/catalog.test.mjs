@@ -102,6 +102,11 @@ import {
   filterRecentlyPlayedTracks
 } from '../src/player/radioHistoryFilter.js'
 import {
+  INTERFACE_SCALES,
+  getDefaultInterfaceScale,
+  normalizeInterfaceScale
+} from '../src/shared/theme.js'
+import {
   queueAlbumTracks,
   queueArtistTopTracks,
   queueSingleTrack,
@@ -2471,5 +2476,19 @@ test('radioHistoryFilter excludes tracks played in the last 15 days and falls ba
   assert.deepEqual(filterRecentlyPlayedTracks([], recentSet), [])
   assert.deepEqual(filterRecentlyPlayedTracks(null, recentSet), [])
   assert.deepEqual(filterRecentlyPlayedTracks(tracks, null), tracks)
+})
+
+test('theme interface scale helpers return runtime defaults and normalize values', function() {
+  assert.deepEqual(INTERFACE_SCALES, [85, 90, 95, 100, 110])
+  assert.equal(getDefaultInterfaceScale(true), 90)
+  assert.equal(getDefaultInterfaceScale(false), 100)
+
+  assert.equal(normalizeInterfaceScale(85, 100), 85)
+  assert.equal(normalizeInterfaceScale('95', 100), 95)
+  assert.equal(normalizeInterfaceScale(110, 90), 110)
+  assert.equal(normalizeInterfaceScale(77, 90), 90)
+  assert.equal(normalizeInterfaceScale(null, 90), 90)
+  assert.equal(normalizeInterfaceScale('invalid', 100), 100)
+  assert.equal(normalizeInterfaceScale('invalid', 'invalid'), 100)
 })
 

@@ -32,6 +32,29 @@
 
             <div class="settings-field settings-field-row">
               <div class="settings-field-label">
+                Interface scale
+              </div>
+              <div class="settings-quality">
+                <button
+                  v-for="scale in interfaceScales"
+                  :key="scale"
+                  type="button"
+                  class="btn btn-sm settings-quality-button"
+                  :class="{
+                    'btn-outline-active': interfaceScale === scale,
+                    'btn-outline-inactive': interfaceScale !== scale
+                  }"
+                  :title="scale + '%'"
+                  :aria-pressed="interfaceScale === scale"
+                  @click="setInterfaceScale(scale)"
+                >
+                  {{ scale }}%
+                </button>
+              </div>
+            </div>
+
+            <div class="settings-field settings-field-row">
+              <div class="settings-field-label">
                 Bitrate
               </div>
               <div class="settings-quality">
@@ -302,7 +325,12 @@
   import { useLibrarySyncStore } from '@/shared/librarySync'
   import ConfirmDialog from '@/shared/components/ConfirmDialog.vue'
   import { pushReload } from '@/shared/reload'
-  import { applyTheme } from '@/shared/theme'
+  import {
+    INTERFACE_SCALES,
+    applyInterfaceScale,
+    applyTheme,
+    loadSavedInterfaceScale
+  } from '@/shared/theme'
   import { streamQuality, setStreamQuality } from '@/shared/streamQuality'
   import { ReplayGainMode } from '@/player/audio'
   import { usePlayerStore } from '@/player/store'
@@ -366,6 +394,19 @@
       function setTheme(color) {
         currentColor.value = color
         applyTheme(color)
+      }
+
+      var interfaceScales = INTERFACE_SCALES
+      var interfaceScale = ref(loadSavedInterfaceScale('__TAURI_INTERNALS__' in window))
+
+      /**
+       * Apply an interface scale percentage and persist it.
+       *
+       * @param {number} scale
+       * @returns {void}
+       */
+      function setInterfaceScale(scale) {
+        interfaceScale.value = applyInterfaceScale(scale, interfaceScale.value)
       }
 
       /** ReplayGain modes offered by the settings dialog. */
@@ -747,6 +788,9 @@
         colors: colors,
         setTheme: setTheme,
         swatchStyle: swatchStyle,
+        interfaceScales: interfaceScales,
+        interfaceScale: interfaceScale,
+        setInterfaceScale: setInterfaceScale,
         streamQuality: streamQuality,
         setStreamQuality: setStreamQuality,
         replayGainOptions: replayGainOptions,
