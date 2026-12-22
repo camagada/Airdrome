@@ -1403,6 +1403,28 @@
   resolved "https://registry.npmjs.org/@rtsao/scc/-/scc-1.1.0.tgz"
   integrity sha512-zt6OdqaDoOnJ1ZYsCYGt9YmWzDXl4vQdKTyJev62gFhRGKdx7mcT54V9KIjg+d2wi9EXsPvAPKe7i7WjfVWB8g==
 
+"@tauri-apps/cli-linux-x64-gnu@2.13.1":
+  version "2.13.1"
+  resolved "https://registry.npmjs.org/@tauri-apps/cli-linux-x64-gnu/-/cli-linux-x64-gnu-2.13.1.tgz"
+  integrity sha512-zwjFjOipdz2X6W9H77yCQGPVPrHy7qQheYKzVXXXoQR39IWsSqylgjgIZ+atq/HOoaEMyn5OxnhggHgjB7NgUg==
+
+"@tauri-apps/cli@^2.13.1":
+  version "2.13.1"
+  resolved "https://registry.npmjs.org/@tauri-apps/cli/-/cli-2.13.1.tgz"
+  integrity sha512-vWZwWKQonYVj82KWxLXXfY4v6wao53t+yFaDvwe+widsox7UJ2yJlzM/RKPFRyjNABkg9RTG6m7QprmZuyHk7g==
+  optionalDependencies:
+    "@tauri-apps/cli-darwin-arm64" "2.13.1"
+    "@tauri-apps/cli-darwin-x64" "2.13.1"
+    "@tauri-apps/cli-linux-arm-gnueabihf" "2.13.1"
+    "@tauri-apps/cli-linux-arm64-gnu" "2.13.1"
+    "@tauri-apps/cli-linux-arm64-musl" "2.13.1"
+    "@tauri-apps/cli-linux-riscv64-gnu" "2.13.1"
+    "@tauri-apps/cli-linux-x64-gnu" "2.13.1"
+    "@tauri-apps/cli-linux-x64-musl" "2.13.1"
+    "@tauri-apps/cli-win32-arm64-msvc" "2.13.1"
+    "@tauri-apps/cli-win32-ia32-msvc" "2.13.1"
+    "@tauri-apps/cli-win32-x64-msvc" "2.13.1"
+
 "@trapezedev/gradle-parse@7.1.10":
   version "7.1.10"
   resolved "https://registry.npmjs.org/@trapezedev/gradle-parse/-/gradle-parse-7.1.10.tgz"
