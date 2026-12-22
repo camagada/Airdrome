@@ -7,6 +7,7 @@ import http from 'node:http'
 import crypto from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { createSelfUpdater } from './self-updater.mjs'
+import { createPlayHistoryDb } from './play-history-db.mjs'
 
 var WS_MAGIC_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 var MAX_PAYLOAD_BYTES = 2 * 1024 * 1024 // 2 MB cap per frame
@@ -170,6 +171,7 @@ export function createConnectRelayServer(options) {
   /** @type {Map<string, Map<string, Object>>} */
   var accounts = new Map()
   var updater = options && options.updater ? options.updater : createSelfUpdater()
+  var playHistoryDb = options && options.playHistoryDb ? options.playHistoryDb : createPlayHistoryDb()
 
   /** @type {Set<Object>} */
   var allClients = new Set()
@@ -339,6 +341,29 @@ export function createConnectRelayServer(options) {
         action: String(msg.action || ''),
         payload: msg.payload != null ? msg.payload : null,
       })
+      return
+    }
+
+    if (msg.type === 'play') {
+      var playAccountKey = String(msg.accountKey || client.accountKey || '').trim()
+      if (!playAccountKey || !msg.entry) {
+        return
+      }
+      playHistoryDb.recordPlayEntry(playAccountKey, msg.entry)
+      return
+    }
+
+    if (msg.type === 'getPlayHistory') {
+      var histAccountKey = String(msg.accountKey || client.accountKey || '').trim()
+      var records = histAccountKey
+        ? playHistoryDb.getPlayHistorySince(histAccountKey, msg.sinceMs)
+        : []
+      sendJson(client, {
+        type: 'playHistory',
+        requestId: msg.requestId || null,
+        accountKey: histAccountKey,
+        records: records
+      })
     }
   }
 
@@ -356,6 +381,47 @@ export function createConnectRelayServer(options) {
         accounts: accounts.size,
         devices: deviceCount,
       }))
+      return
+    }
+
+    if ((reqUrl === '/api/play-history' || reqUrl === '/ws/connect/play-history') && req.method === 'GET') {
+      var parsedReqUrl = new URL(req.url || '/', 'http://127.0.0.1')
+      var qAccount = parsedReqUrl.searchParams.get('accountKey') || ''
+      var qSince = Number(parsedReqUrl.searchParams.get('sinceMs') || '0')
+      var list = playHistoryDb.getPlayHistorySince(qAccount, qSince)
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ ok: true, records: list }))
+      return
+    }
+
+    if ((reqUrl === '/api/play-history' || reqUrl === '/ws/connect/play-history') && req.method === 'POST') {
+      var playChunks = []
+      var playBytes = 0
+
+      req.on('data', function (chunk) {
+        playBytes += chunk.length
+        if (playBytes <= 32768) {
+          playChunks.push(chunk)
+        }
+      })
+
+      req.on('end', function () {
+        var playPayload = {}
+        try {
+          var rawPlay = Buffer.concat(playChunks).toString('utf8')
+          if (rawPlay) {
+            playPayload = JSON.parse(rawPlay)
+          }
+        } catch (err) {
+          res.writeHead(400, { 'Content-Type': 'application/json' })
+          res.end(JSON.stringify({ ok: false, error: 'Invalid JSON' }))
+          return
+        }
+
+        var saved = playHistoryDb.recordPlayEntry(playPayload.accountKey, playPayload.entry)
+        res.writeHead(saved ? 201 : 400, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ ok: !!saved, record: saved }))
+      })
       return
     }
 

@@ -88,7 +88,11 @@ import {
   buildAccountKey,
   detectPlatformInfo,
   createConnectClient,
-  connectState
+  connectState,
+  isNativeShell,
+  normalizeConnectWsUrl,
+  resolveConnectWsUrl,
+  resolveConnectHttpBaseUrl
 } from '../src/player/connect.js'
 import {
   computeListeningStats,
@@ -119,6 +123,7 @@ import {
   normalizeUpdateVersion,
   createSelfUpdater
 } from '../server/self-updater.mjs'
+import { createPlayHistoryDb } from '../server/play-history-db.mjs'
 import {
   cleanupAudioElement,
   releaseAudioPipeline,
@@ -3034,5 +3039,140 @@ test('self-updater validates version, runs build/publish pipeline and performAut
   assert.equal(cacheCleared, true)
   assert.ok(progressLog.some(function(p) { return p.percent === 72 }))
   assert.ok(progressLog.some(function(p) { return p.percent === 100 }))
+})
+
+test('regression: playHistoryDb and connect-relay persist and isolate play history per accountKey across devices', async function() {
+  var db = createPlayHistoryDb(':memory:')
+  var relay = createConnectRelayServer({ pingIntervalMs: 0, playHistoryDb: db })
+  await new Promise(function(resolve) {
+    relay.listen(0, '127.0.0.1', resolve)
+  })
+  var addr = relay.address()
+  var baseHttp = 'http://127.0.0.1:' + addr.port
+  var wsUrl = 'ws://127.0.0.1:' + addr.port + '/ws/connect'
+
+  try {
+    var ws1 = new WebSocket(wsUrl)
+    var ws2 = new WebSocket(wsUrl)
+    var wsOther = new WebSocket(wsUrl)
+
+    await Promise.all([
+      new Promise(function(r) { ws1.onopen = r }),
+      new Promise(function(r) { ws2.onopen = r }),
+      new Promise(function(r) { wsOther.onopen = r })
+    ])
+
+    var accountA = 'alice@https://music.example'
+    var accountB = 'bob@https://music.example'
+
+    ws1.send(JSON.stringify({ type: 'register', accountKey: accountA, state: { deviceId: 'linux-1', deviceName: 'Linux' } }))
+    ws2.send(JSON.stringify({ type: 'register', accountKey: accountA, state: { deviceId: 'phone-1', deviceName: 'iPhone' } }))
+    wsOther.send(JSON.stringify({ type: 'register', accountKey: accountB, state: { deviceId: 'bob-1', deviceName: 'Bob' } }))
+
+    var now = Date.now()
+    // Device 1 records two plays (one recent, one old) for Alice, and Bob records one
+    ws1.send(JSON.stringify({
+      type: 'play',
+      accountKey: accountA,
+      entry: { playedAt: now - 1000, trackId: 't-new', title: 'New', artistName: 'Artist A', albumName: 'Album A' }
+    }))
+    ws1.send(JSON.stringify({
+      type: 'play',
+      accountKey: accountA,
+      entry: { playedAt: now - 20 * 86400000, trackId: 't-old', title: 'Old', artistName: 'Artist A', albumName: 'Album A' }
+    }))
+    wsOther.send(JSON.stringify({
+      type: 'play',
+      accountKey: accountB,
+      entry: { playedAt: now - 500, trackId: 't-bob', title: 'Bob Track', artistName: 'Bob', albumName: 'Bob Album' }
+    }))
+
+    await new Promise(function(r) { setTimeout(r, 40) })
+
+    // Device 2 (phone) queries Alice's last 7 days via WS
+    var wsHistory = await new Promise(function(resolve) {
+      ws2.onmessage = function(ev) {
+        var msg = JSON.parse(ev.data)
+        if (msg.type === 'playHistory' && msg.requestId === 'req-1') {
+          resolve(msg.records)
+        }
+      }
+      ws2.send(JSON.stringify({
+        type: 'getPlayHistory',
+        requestId: 'req-1',
+        accountKey: accountA,
+        sinceMs: now - 7 * 86400000
+      }))
+    })
+
+    assert.equal(wsHistory.length, 1)
+    assert.equal(wsHistory[0].trackId, 't-new')
+
+    // HTTP endpoint returns the same isolated per-account records
+    var httpRes = await fetch(
+      baseHttp + '/ws/connect/play-history?accountKey=' + encodeURIComponent(accountA) +
+      '&sinceMs=' + (now - 7 * 86400000)
+    )
+    var httpJson = await httpRes.json()
+    assert.equal(httpJson.ok, true)
+    assert.equal(httpJson.records.length, 1)
+    assert.equal(httpJson.records[0].trackId, 't-new')
+
+    ws1.close()
+    ws2.close()
+    wsOther.close()
+  } finally {
+    await new Promise(function(resolve) { relay.close(resolve) })
+    db.close()
+  }
+})
+
+test('regression: resolveConnectWsUrl avoids tauri.localhost and uses CONNECT_URL / saved PWA origin', function() {
+  var storeMap = {}
+  var memStorage = {
+    getItem: function(k) { return Object.prototype.hasOwnProperty.call(storeMap, k) ? storeMap[k] : null },
+    setItem: function(k, v) { storeMap[k] = String(v) }
+  }
+
+  // In Tauri without config, never return tauri.localhost
+  var tauriWin = {
+    __TAURI_INTERNALS__: {},
+    location: { protocol: 'http:', host: 'tauri.localhost', hostname: 'tauri.localhost', origin: 'http://tauri.localhost' }
+  }
+  assert.equal(isNativeShell(tauriWin, tauriWin.location), true)
+  assert.equal(resolveConnectWsUrl({ win: tauriWin, loc: tauriWin.location, storage: memStorage }), '')
+
+  // In PWA/web, resolves location.host and persists origin for reuse
+  var webWin = {
+    location: { protocol: 'https:', host: 'airdrome.example.com', hostname: 'airdrome.example.com', origin: 'https://airdrome.example.com' }
+  }
+  assert.equal(isNativeShell(webWin, webWin.location), false)
+  assert.equal(
+    resolveConnectWsUrl({ win: webWin, loc: webWin.location, storage: memStorage }),
+    'wss://airdrome.example.com/ws/connect'
+  )
+  assert.equal(storeMap['connect.serverOrigin'], 'https://airdrome.example.com')
+
+  // Tauri reuses saved origin instead of tauri.localhost
+  assert.equal(
+    resolveConnectWsUrl({ win: tauriWin, loc: tauriWin.location, storage: memStorage }),
+    'wss://airdrome.example.com/ws/connect'
+  )
+
+  // window.env.CONNECT_URL takes precedence over saved origin
+  var envWin = {
+    __TAURI_INTERNALS__: {},
+    env: { CONNECT_URL: 'http://192.168.1.50:8080' },
+    location: tauriWin.location
+  }
+  assert.equal(
+    resolveConnectWsUrl({ win: envWin, loc: envWin.location, storage: memStorage }),
+    'ws://192.168.1.50:8080/ws/connect'
+  )
+  assert.equal(
+    resolveConnectHttpBaseUrl({ win: envWin, loc: envWin.location, storage: memStorage }),
+    'http://192.168.1.50:8080/ws/connect'
+  )
+  assert.equal(normalizeConnectWsUrl('$CONNECT_URL'), '')
 })
 

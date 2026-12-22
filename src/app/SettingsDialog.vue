@@ -282,6 +282,24 @@
             </div>
           </div>
 
+          <div class="settings-row connect-row-highlight" @click.stop>
+            <div class="settings-row-text">
+              <span class="settings-row-label">Servidor Connect (URL)</span>
+              <span class="settings-row-value">
+                Opcional no desktop/app para apontar ao relay
+              </span>
+            </div>
+            <input
+              v-model="connectServerOriginInput"
+              type="text"
+              placeholder="http://192.168.0.10:8080"
+              class="connect-name-input"
+              aria-label="Servidor Connect"
+              @change="saveConnectServerOrigin"
+              @blur="saveConnectServerOrigin"
+            >
+          </div>
+
           <ul class="settings-menu">
             <TrackMenuItem @click="resyncCatalog">
               Sync catalog<Icon icon="refresh" />
@@ -762,6 +780,7 @@
       }
 
       var connectDeviceNameInput = ref(connectState.deviceName)
+      var connectServerOriginInput = ref(connectState.serverOrigin)
 
       watch(
         function () {
@@ -769,6 +788,15 @@
         },
         function (nextName) {
           connectDeviceNameInput.value = nextName
+        }
+      )
+
+      watch(
+        function () {
+          return connectState.serverOrigin
+        },
+        function (nextOrigin) {
+          connectServerOriginInput.value = nextOrigin
         }
       )
 
@@ -782,6 +810,10 @@
 
       function saveConnectDeviceName() {
         connectClient.setDeviceName(connectDeviceNameInput.value)
+      }
+
+      function saveConnectServerOrigin() {
+        connectClient.setServerOrigin(connectServerOriginInput.value)
       }
 
       return {
@@ -822,9 +854,11 @@
         toggleArtistImages: toggleArtistImages,
         connectState: connectState,
         connectDeviceNameInput: connectDeviceNameInput,
+        connectServerOriginInput: connectServerOriginInput,
         toggleConnectEnabled: toggleConnectEnabled,
         toggleConnectAllowRemote: toggleConnectAllowRemote,
         saveConnectDeviceName: saveConnectDeviceName,
+        saveConnectServerOrigin: saveConnectServerOrigin,
       }
     },
   })

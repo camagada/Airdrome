@@ -147,7 +147,7 @@ export async function setupAudio(playerStore, mainStore) {
     var artistName = primaryArtist && primaryArtist.name ? primaryArtist.name : (track.artist || '')
     var coverArt = track.coverArt || track.albumId || null
 
-    recordPlay({
+    var entry = {
       playedAt: Date.now(),
       trackId: track.id,
       title: track.title || '',
@@ -156,9 +156,13 @@ export async function setupAudio(playerStore, mainStore) {
       artistId: artistId,
       artistName: artistName,
       coverArt: coverArt
-    }).catch(function(err) {
+    }
+
+    recordPlay(entry).catch(function(err) {
       console.warn('[Playback] failed to record playHistory', err)
     })
+
+    connectClient.recordPlay(entry).catch(function() {})
   }
 
   /**

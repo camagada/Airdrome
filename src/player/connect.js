@@ -10,6 +10,7 @@ var STORAGE_DEVICE_ID = 'connect.deviceId'
 var STORAGE_ENABLED = 'connect.enabled'
 var STORAGE_DEVICE_NAME = 'connect.deviceName'
 var STORAGE_ALLOW_REMOTE = 'connect.allowRemote'
+var STORAGE_SERVER_ORIGIN = 'connect.serverOrigin'
 
 var MAX_QUEUE_SYNC = 250
 
@@ -62,6 +63,145 @@ export function buildAccountKey(username, serverUrl) {
     return ''
   }
   return user + '@' + server
+}
+
+/**
+ * Detect whether the app is running inside a native shell (Tauri / Capacitor)
+ * where `window.location.host` is a local virtual host (`tauri.localhost`, etc.).
+ *
+ * @param {Object|null} [win]
+ * @param {Object|null} [loc]
+ * @returns {boolean}
+ */
+export function isNativeShell(win, loc) {
+  var w = win !== undefined ? win : (typeof window !== 'undefined' ? window : null)
+  var l = loc !== undefined ? loc : (w && w.location ? w.location : null)
+
+  if (w && '__TAURI_INTERNALS__' in w) {
+    return true
+  }
+
+  if (w && w.Capacitor && typeof w.Capacitor.isNativePlatform === 'function' && w.Capacitor.isNativePlatform()) {
+    return true
+  }
+
+  if (l) {
+    var host = String(l.hostname || '').toLowerCase()
+    var proto = String(l.protocol || '').toLowerCase()
+    if (
+      host === 'tauri.localhost' ||
+      host === 'asset.localhost' ||
+      proto === 'tauri:' ||
+      proto === 'capacitor:' ||
+      proto === 'file:'
+    ) {
+      return true
+    }
+  }
+
+  return false
+}
+
+/**
+ * Normalize an origin or WebSocket URL into a `ws(s)://<host>/ws/connect` URL.
+ *
+ * @param {string} raw
+ * @returns {string}
+ */
+export function normalizeConnectWsUrl(raw) {
+  var val = String(raw || '').trim()
+  if (!val || val.charAt(0) === '$') {
+    return ''
+  }
+
+  if (val.indexOf('ws://') === 0 || val.indexOf('wss://') === 0) {
+    return val.replace(/\/+$/, '')
+  }
+
+  if (val.indexOf('http://') !== 0 && val.indexOf('https://') !== 0) {
+    val = 'https://' + val
+  }
+
+  try {
+    var parsed = new URL(val)
+    var wsProto = parsed.protocol === 'https:' ? 'wss:' : 'ws:'
+    return wsProto + '//' + parsed.host + '/ws/connect'
+  } catch (error) {
+    return ''
+  }
+}
+
+/**
+ * Resolve the shared Airdrome Connect WebSocket URL.
+ * Priority: explicit `wsUrl` -> `window.env.CONNECT_URL` / `CONNECT_ORIGIN`
+ * -> saved `connect.serverOrigin` -> `window.location` (only in web/PWA, never Tauri/Capacitor).
+ *
+ * @param {Object} [options]
+ * @returns {string}
+ */
+export function resolveConnectWsUrl(options) {
+  var opts = options || {}
+
+  if (typeof opts.wsUrl === 'string' && opts.wsUrl) {
+    return opts.wsUrl
+  }
+
+  var win = opts.win !== undefined ? opts.win : (typeof window !== 'undefined' ? window : null)
+  var loc = opts.loc !== undefined ? opts.loc : (win && win.location ? win.location : null)
+  var storage = opts.storage !== undefined
+    ? opts.storage
+    : (typeof localStorage !== 'undefined' ? localStorage : null)
+
+  var envObj = win && win.env ? win.env : null
+  var envConnect = envObj && (envObj.CONNECT_URL || envObj.CONNECT_ORIGIN)
+    ? String(envObj.CONNECT_URL || envObj.CONNECT_ORIGIN).trim()
+    : ''
+
+  if (envConnect && envConnect.charAt(0) !== '$') {
+    var envWs = normalizeConnectWsUrl(envConnect)
+    if (envWs) {
+      return envWs
+    }
+  }
+
+  var savedOrigin = storage ? String(storage.getItem(STORAGE_SERVER_ORIGIN) || '').trim() : ''
+  if (savedOrigin) {
+    var savedWs = normalizeConnectWsUrl(savedOrigin)
+    if (savedWs) {
+      return savedWs
+    }
+  }
+
+  if (!isNativeShell(win, loc) && loc && loc.host) {
+    var proto = loc.protocol === 'https:' ? 'wss:' : 'ws:'
+    var webOrigin = loc.origin || ((loc.protocol || 'http:') + '//' + loc.host)
+
+    if (storage && webOrigin) {
+      try {
+        storage.setItem(STORAGE_SERVER_ORIGIN, webOrigin)
+      } catch (err) {
+        /* ignore quota errors */
+      }
+    }
+
+    return proto + '//' + loc.host + '/ws/connect'
+  }
+
+  return ''
+}
+
+/**
+ * Derive the HTTP(S) base URL corresponding to `resolveConnectWsUrl`.
+ *
+ * @param {Object} [options]
+ * @returns {string}
+ */
+export function resolveConnectHttpBaseUrl(options) {
+  var wsUrl = resolveConnectWsUrl(options)
+  if (!wsUrl) {
+    return ''
+  }
+  return wsUrl.replace(/^wss:/, 'https:').replace(/^ws:/, 'http:')
 }
 
 /**
@@ -139,6 +279,7 @@ export var connectState = reactive({
   devices: [],
   remoteTargetId: null,
   accountKey: '',
+  serverOrigin: readStringStorage(STORAGE_SERVER_ORIGIN, ''),
 })
 
 /**
@@ -181,15 +322,11 @@ export function createConnectClient(deps) {
   var storeRef = null
   var mainStoreRef = null
 
+  var pendingHistoryRequests = new Map()
+  var historyReqSeq = 0
+
   function getWsUrl() {
-    if (typeof d.wsUrl === 'string') {
-      return d.wsUrl
-    }
-    if (typeof window === 'undefined' || !window.location) {
-      return ''
-    }
-    var proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-    return proto + '//' + window.location.host + '/ws/connect'
+    return resolveConnectWsUrl({ wsUrl: d.wsUrl })
   }
 
   function createSocket(url) {
@@ -334,6 +471,16 @@ export function createConnectClient(deps) {
       return
     }
 
+    if (msg.type === 'playHistory' && msg.requestId) {
+      var pending = pendingHistoryRequests.get(msg.requestId)
+      if (pending) {
+        pendingHistoryRequests.delete(msg.requestId)
+        clearTimeout(pending.timer)
+        pending.resolve(Array.isArray(msg.records) ? msg.records : [])
+      }
+      return
+    }
+
     if (msg.type === 'command') {
       executeIncomingCommand(msg).catch(function(error) {
         console.warn('[connect] remote command failed', error)
@@ -470,6 +617,116 @@ export function createConnectClient(deps) {
     publishState('state')
   }
 
+  function setServerOrigin(origin) {
+    var trimmed = String(origin || '').trim()
+    connectState.serverOrigin = trimmed
+    if (typeof localStorage !== 'undefined') {
+      if (trimmed) {
+        localStorage.setItem(STORAGE_SERVER_ORIGIN, trimmed)
+      } else {
+        localStorage.removeItem(STORAGE_SERVER_ORIGIN)
+      }
+    }
+    if (connectState.enabled && connectState.accountKey) {
+      disconnect()
+      openConnection()
+    }
+  }
+
+  function recordPlay(entry) {
+    if (!connectState.accountKey || !entry || !entry.trackId) {
+      return Promise.resolve(false)
+    }
+
+    if (sendPayload({
+      type: 'play',
+      accountKey: connectState.accountKey,
+      entry: entry
+    })) {
+      return Promise.resolve(true)
+    }
+
+    var httpBase = resolveConnectHttpBaseUrl({ wsUrl: d.wsUrl })
+    if (!httpBase || typeof fetch === 'undefined') {
+      return Promise.resolve(false)
+    }
+
+    return fetch(httpBase + '/play-history', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        accountKey: connectState.accountKey,
+        entry: entry
+      })
+    }).then(function(res) {
+      return !!(res && res.ok)
+    }).catch(function() {
+      return false
+    })
+  }
+
+  function getPlayHistorySince(sinceMs) {
+    if (!connectState.accountKey) {
+      return Promise.resolve(null)
+    }
+
+    var lower = Number.isFinite(sinceMs) ? sinceMs : 0
+
+    if (socket && socket.readyState === 1) {
+      return new Promise(function(resolve) {
+        historyReqSeq += 1
+        var reqId = 'hist-' + historyReqSeq
+        var timer = setTimeout(function() {
+          if (pendingHistoryRequests.has(reqId)) {
+            pendingHistoryRequests.delete(reqId)
+            resolve(null)
+          }
+        }, 2500)
+
+        pendingHistoryRequests.set(reqId, {
+          timer: timer,
+          resolve: resolve
+        })
+
+        var sent = sendPayload({
+          type: 'getPlayHistory',
+          requestId: reqId,
+          accountKey: connectState.accountKey,
+          sinceMs: lower
+        })
+
+        if (!sent) {
+          pendingHistoryRequests.delete(reqId)
+          clearTimeout(timer)
+          resolve(null)
+        }
+      })
+    }
+
+    var httpBase = resolveConnectHttpBaseUrl({ wsUrl: d.wsUrl })
+    if (!httpBase || typeof fetch === 'undefined') {
+      return Promise.resolve(null)
+    }
+
+    var url = httpBase + '/play-history?accountKey=' +
+      encodeURIComponent(connectState.accountKey) +
+      '&sinceMs=' + encodeURIComponent(String(lower))
+
+    return fetch(url)
+      .then(function(res) {
+        if (!res || !res.ok) {
+          return null
+        }
+        return res.json()
+      })
+      .then(function(json) {
+        return json && Array.isArray(json.records) ? json.records : null
+      })
+      .catch(function() {
+        return null
+      })
+  }
+
   function setRemoteTarget(deviceId) {
     if (!deviceId || deviceId === connectState.deviceId) {
       connectState.remoteTargetId = null
@@ -544,6 +801,9 @@ export function createConnectClient(deps) {
     setEnabled: setEnabled,
     setDeviceName: setDeviceName,
     setAllowRemote: setAllowRemote,
+    setServerOrigin: setServerOrigin,
+    recordPlay: recordPlay,
+    getPlayHistorySince: getPlayHistorySince,
     setRemoteTarget: setRemoteTarget,
     sendRemoteCommand: sendRemoteCommand,
     transferFromDevice: transferFromDevice,

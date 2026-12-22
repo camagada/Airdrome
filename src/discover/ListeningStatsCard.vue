@@ -125,6 +125,7 @@
 <script setup>
   import { ref, computed, inject, watch, onMounted, onActivated } from 'vue'
   import { getPlayHistorySince } from '@/shared/libraryDb'
+  import { connectClient, connectState } from '@/player/connect'
   import { getCoverOverride, getArtistCoverOverride } from '@/shared/coverOverrides'
   import {
     computeListeningStats,
@@ -204,7 +205,15 @@
 
     try {
       var sinceMs = getListeningWindowStart(Date.now(), 7)
-      var records = await getPlayHistorySince(sinceMs)
+      var records = null
+
+      if (connectState.accountKey) {
+        records = await connectClient.getPlayHistorySince(sinceMs)
+      }
+
+      if (!Array.isArray(records)) {
+        records = await getPlayHistorySince(sinceMs)
+      }
 
       if (currentToken !== loadToken) {
         return
