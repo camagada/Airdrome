@@ -24,7 +24,12 @@ import {
   releaseAudioPipeline,
   commitPipelineAfterFade,
   shouldCallAudioLoad,
-  restorePipelineGain
+  shouldZeroFadeInOnPlay,
+  detachPipelineEventHandlers,
+  cancelCrossfadeTransition,
+  executeSerializedSeek,
+  getReusableWebAudioPipeline,
+  invalidateWebAudioPipeline
 } from './audioCleanup'
 
 // ---------------------------------------------------------------------------
@@ -445,28 +450,7 @@ AudioController.prototype._cancelStallRetry = function() {
  * @returns {void}
  */
 AudioController.prototype._detachPipelineHandlers = function(pipeline) {
-  if (!pipeline) {
-    return
-  }
-
-  if (pipeline.stallController) {
-    pipeline.stallController.cancel()
-    if (this._stallController === pipeline.stallController) {
-      this._stallController = null
-    }
-  }
-
-  pipeline.audio.onended = null
-  pipeline.audio.onerror = null
-  pipeline.audio.onstalled = null
-  pipeline.audio.onpause = null
-  pipeline.audio.onplay = null
-  pipeline.audio.ontimeupdate = null
-  pipeline.audio.ondurationchange = null
-  pipeline.audio.onplaying = null
-  pipeline.audio.onwaiting = null
-  pipeline.audio.onseeked = null
-  pipeline.audio.onloadedmetadata = null
+  detachPipelineEventHandlers(pipeline, this)
 }
 
 /**
@@ -476,32 +460,23 @@ AudioController.prototype._detachPipelineHandlers = function(pipeline) {
  */
 AudioController.prototype._cancelCrossfade = function() {
   var self = this
-
-  if (this.pipeline) {
-    restorePipelineGain(this.pipeline, this.volume, function() {
-      return self.getAudioContext().currentTime
-    })
-  }
-
-  if (!this._crossfadeState) {
-    return
-  }
-
   var state = this._crossfadeState
   this._crossfadeState = null
 
-  if (state.coordinator) {
-    state.coordinator.cancel()
-  }
-
-  if (state.outgoingPipeline) {
-    if (state.outgoingPipeline._fadeCancel) {
-      state.outgoingPipeline._fadeCancel.cancel()
-      state.outgoingPipeline._fadeCancel = null
+  cancelCrossfadeTransition({
+    activePipeline: this.pipeline,
+    crossfadeState: state,
+    volume: this.volume,
+    getCurrentTime: function() {
+      return self.getAudioContext().currentTime
+    },
+    detachHandlers: function(outgoing) {
+      self._detachPipelineHandlers(outgoing)
+    },
+    releasePipeline: function(outgoing) {
+      self._releasePipeline(outgoing)
     }
-    this._detachPipelineHandlers(state.outgoingPipeline)
-    this._releasePipeline(state.outgoingPipeline)
-  }
+  })
 }
 
 /**
@@ -695,7 +670,7 @@ AudioController.prototype.play = async function(options) {
   }
 
   if (settings.deferFadeIn) {
-    if (context.state === 'running' && this._crossfadeState && this._crossfadeState.coordinator && !this._crossfadeState.coordinator.hasStarted()) {
+    if (shouldZeroFadeInOnPlay({ contextState: context.state, crossfadeState: this._crossfadeState })) {
       this._startPipelineFade(pipeline, 0, 0, 0)
     } else {
       this._startPipelineFade(pipeline, 1, 1, 0)
@@ -734,29 +709,7 @@ AudioController.prototype.resume = async function() {
  * @returns {Promise<void>}
  */
 AudioController.prototype.seek = async function(value) {
-  this._cancelCrossfade()
-  var token = this.changeToken
-  var seekToken = ++this._seekToken
-  var pipeline = this.getActivePipeline()
-  var wasPlaying = !pipeline.audio.paused
-
-  if (wasPlaying) {
-    await this.fadeOut(this.fadeTime / 2)
-
-    if (token !== this.changeToken || seekToken !== this._seekToken) {
-      return
-    }
-  }
-
-  pipeline.audio.currentTime = value
-
-  if (token !== this.changeToken || seekToken !== this._seekToken) {
-    return
-  }
-
-  if (wasPlaying && !pipeline.audio.paused) {
-    await this.fadeIn(this.fadeTime / 2)
-  }
+  await executeSerializedSeek(this, value)
 }
 
 // ---------------------------------------------------------------------------
@@ -1252,12 +1205,13 @@ function createPipeline(context, options) {
     }
   }
 
-  if (audio._webAudioPipeline && !audio._webAudioPipeline.disposed) {
-    var existing = audio._webAudioPipeline
-    existing.volumeNode.gain.value = volume
-    existing.replayGainNode.gain.value = replayGain
-    existing.fadeNode.gain.value = 1
-    existing.stereoWidth.setEnabled(settings.stereoWidth === true)
+  var existing = getReusableWebAudioPipeline(audio, {
+    volume: volume,
+    replayGain: replayGain,
+    stereoWidth: settings.stereoWidth
+  })
+
+  if (existing) {
     return existing
   }
 
@@ -1286,10 +1240,7 @@ function createPipeline(context, options) {
     .connect(context.destination)
 
   function dispose() {
-    webPipeline.disposed = true
-    if (audio._webAudioPipeline === webPipeline) {
-      audio._webAudioPipeline = null
-    }
+    invalidateWebAudioPipeline(audio, webPipeline)
     audio.pause()
     source.disconnect()
     volumeNode.disconnect()

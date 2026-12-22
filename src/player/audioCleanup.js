@@ -151,3 +151,165 @@ export function restorePipelineGain(pipeline, targetVolume, getCurrentTime) {
     gain.value = 1
   }
 }
+
+/**
+ * Return true only when `play({ deferFadeIn: true })` should start at gain 0
+ * (AudioContext is running and an unstarted crossfade coordinator owns fade-in).
+ *
+ * @param {{ contextState: string, crossfadeState: Object|null }} options
+ * @returns {boolean}
+ */
+export function shouldZeroFadeInOnPlay(options) {
+  if (!options || options.contextState !== 'running') {
+    return false
+  }
+
+  var state = options.crossfadeState
+  return !!(state && state.coordinator && !state.coordinator.hasStarted())
+}
+
+/**
+ * Detach all event handlers and cancel stall retries on a pipeline.
+ *
+ * @param {Object|null} pipeline
+ * @param {Object|null} [controller]
+ * @returns {void}
+ */
+export function detachPipelineEventHandlers(pipeline, controller) {
+  if (!pipeline) {
+    return
+  }
+
+  if (pipeline.stallController) {
+    pipeline.stallController.cancel()
+    if (controller && controller._stallController === pipeline.stallController) {
+      controller._stallController = null
+    }
+  }
+
+  if (!pipeline.audio) {
+    return
+  }
+
+  pipeline.audio.onended = null
+  pipeline.audio.onerror = null
+  pipeline.audio.onstalled = null
+  pipeline.audio.onpause = null
+  pipeline.audio.onplay = null
+  pipeline.audio.ontimeupdate = null
+  pipeline.audio.ondurationchange = null
+  pipeline.audio.onplaying = null
+  pipeline.audio.onwaiting = null
+  pipeline.audio.onseeked = null
+  pipeline.audio.onloadedmetadata = null
+}
+
+/**
+ * Cancel any in-progress crossfade, restore active pipeline gain, and release
+ * the outgoing pipeline.
+ *
+ * @param {Object} options
+ * @returns {void}
+ */
+export function cancelCrossfadeTransition(options) {
+  if (options.activePipeline) {
+    restorePipelineGain(options.activePipeline, options.volume, options.getCurrentTime)
+  }
+
+  var state = options.crossfadeState
+
+  if (!state) {
+    return
+  }
+
+  if (state.coordinator) {
+    state.coordinator.cancel()
+  }
+
+  if (state.outgoingPipeline) {
+    if (state.outgoingPipeline._fadeCancel) {
+      state.outgoingPipeline._fadeCancel.cancel()
+      state.outgoingPipeline._fadeCancel = null
+    }
+    if (typeof options.detachHandlers === 'function') {
+      options.detachHandlers(state.outgoingPipeline)
+    }
+    if (typeof options.releasePipeline === 'function') {
+      options.releasePipeline(state.outgoingPipeline)
+    }
+  }
+}
+
+/**
+ * Serialize `seek()` calls with `_seekToken` and `changeToken` so overlapping
+ * seeks never leave concurrent fadeOut/fadeIn ramps on `fadeNode.gain`.
+ *
+ * @param {Object} controller
+ * @param {number} value
+ * @returns {Promise<void>}
+ */
+export async function executeSerializedSeek(controller, value) {
+  controller._cancelCrossfade()
+  var token = controller.changeToken
+  var seekToken = (controller._seekToken || 0) + 1
+  controller._seekToken = seekToken
+
+  var pipeline = controller.getActivePipeline()
+  var wasPlaying = !pipeline.audio.paused
+
+  if (wasPlaying) {
+    await controller.fadeOut(controller.fadeTime / 2)
+
+    if (token !== controller.changeToken || seekToken !== controller._seekToken) {
+      return
+    }
+  }
+
+  pipeline.audio.currentTime = value
+
+  if (token !== controller.changeToken || seekToken !== controller._seekToken) {
+    return
+  }
+
+  if (wasPlaying && !pipeline.audio.paused) {
+    await controller.fadeIn(controller.fadeTime / 2)
+  }
+}
+
+/**
+ * Return an existing Web Audio pipeline attached to `audio` only if it has not
+ * been disposed.
+ *
+ * @param {Object} audio
+ * @param {{ volume: number, replayGain: number, stereoWidth: boolean }} settings
+ * @returns {Object|null}
+ */
+export function getReusableWebAudioPipeline(audio, settings) {
+  if (!audio || !audio._webAudioPipeline || audio._webAudioPipeline.disposed) {
+    return null
+  }
+
+  var existing = audio._webAudioPipeline
+  existing.volumeNode.gain.value = settings.volume
+  existing.replayGainNode.gain.value = settings.replayGain
+  existing.fadeNode.gain.value = 1
+  existing.stereoWidth.setEnabled(settings.stereoWidth === true)
+  return existing
+}
+
+/**
+ * Mark a Web Audio pipeline as disposed and clear `audio._webAudioPipeline`.
+ *
+ * @param {Object} audio
+ * @param {Object} webPipeline
+ * @returns {void}
+ */
+export function invalidateWebAudioPipeline(audio, webPipeline) {
+  if (webPipeline) {
+    webPipeline.disposed = true
+  }
+
+  if (audio && audio._webAudioPipeline === webPipeline) {
+    audio._webAudioPipeline = null
+  }
+}

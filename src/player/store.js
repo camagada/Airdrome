@@ -28,7 +28,10 @@ import {
   resolveSwitchCrossfadeDuration,
   runPrebufferedSwitch
 } from './prebuffer'
+import { createTransitionCoordinator } from './transitionTokens'
 import { connectClient, activeRemoteDevice } from './connect'
+
+var transitions = createTransitionCoordinator()
 
 // ---------------------------------------------------------------------------
 // Clean up keys that are no longer used
@@ -54,7 +57,6 @@ var extending = null
 // MediaSession requires a non-zero playback rate; 1 = normal speed.
 var mediaSessionProgressRate = 1
 var initialCrossfade = loadCrossfadeSettings()
-var manualSwitchToken = 0
 
 /**
  * Execute a manual playlist/track switch with pre-buffering when audio is already playing.
@@ -67,11 +69,10 @@ var manualSwitchToken = 0
 async function executePrebufferedSwitch(store, targetTrack, applyQueueFn) {
   return await runPrebufferedSwitch({
     nextToken: function() {
-      manualSwitchToken += 1
-      return manualSwitchToken
+      return transitions.nextSwitchToken()
     },
     isCurrentToken: function(token) {
-      return token === manualSwitchToken
+      return transitions.isSwitchTokenCurrent(token)
     },
     isPlaying: store.isPlaying,
     hasCurrentTrack: !!store.track,
@@ -91,24 +92,16 @@ async function executePrebufferedSwitch(store, targetTrack, applyQueueFn) {
       })
     },
     commitAndLoad: async function(loadOptions) {
-      var token = ++transitionToken
-      store.inTransition = true
-      applyQueueFn()
-
-      try {
-        await store.loadTrack(loadOptions)
-        if (token === transitionToken) {
-          store.inTransition = false
+      return transitions.runTransition(
+        function(val) { store.inTransition = val },
+        async function() {
+          applyQueueFn()
+          await store.loadTrack(loadOptions)
         }
-      } catch (error) {
-        if (token === transitionToken) {
-          store.inTransition = false
-        }
-        throw error
-      }
+      )
     },
     onBufferingChange: function(buffering, token) {
-      if (token === manualSwitchToken) {
+      if (transitions.isSwitchTokenCurrent(token)) {
         store.isBuffering = !!buffering
       }
     }
@@ -147,8 +140,6 @@ async function extendRadioQueue(track) {
 // ---------------------------------------------------------------------------
 // Pinia store
 // ---------------------------------------------------------------------------
-
-var transitionToken = 0
 
 export var usePlayerStore = defineStore('player', {
   // -------------------------------------------------------------------------
@@ -582,36 +573,29 @@ export var usePlayerStore = defineStore('player', {
       var useFade = fade !== false
 
       if (this.hasNext || this.repeat) {
-        manualSwitchToken += 1
+        var self = this
+        transitions.invalidateSwitch()
         audio.cancelPrebuffer()
         this.isBuffering = false
 
-        var token = ++transitionToken
-        this.inTransition = true
-        this.setQueueIndex(this.queueIndex + 1)
+        await transitions.runTransition(
+          function(val) { self.inTransition = val },
+          async function(token) {
+            self.setQueueIndex(self.queueIndex + 1)
 
-        try {
-          await this.loadTrack({
-            fade: useFade,
-            crossfade: crossfadeDuration
-          })
+            await self.loadTrack({
+              fade: useFade,
+              crossfade: crossfadeDuration
+            })
 
-          if (token === transitionToken) {
-            this.inTransition = false
+            await sleep(200)
+
+            if (transitions.isTransitionCurrent(token)) {
+              self.setMediaSessionPosition()
+              self.setMediaSessionState()
+            }
           }
-
-          await sleep(200)
-
-          if (token === transitionToken) {
-            this.setMediaSessionPosition()
-            this.setMediaSessionState()
-          }
-        } catch (error) {
-          if (token === transitionToken) {
-            this.inTransition = false
-          }
-          throw error
-        }
+        )
 
         return
       }
@@ -634,33 +618,26 @@ export var usePlayerStore = defineStore('player', {
         return this.seek(0, options)
       }
 
-      manualSwitchToken += 1
+      var self = this
+      transitions.invalidateSwitch()
       audio.cancelPrebuffer()
       this.isBuffering = false
 
-      var token = ++transitionToken
-      this.inTransition = true
-      this.setQueueIndex(this.queueIndex - 1)
+      await transitions.runTransition(
+        function(val) { self.inTransition = val },
+        async function(token) {
+          self.setQueueIndex(self.queueIndex - 1)
 
-      try {
-        await this.loadTrack({ fade: true })
+          await self.loadTrack({ fade: true })
 
-        if (token === transitionToken) {
-          this.inTransition = false
+          await sleep(200)
+
+          if (transitions.isTransitionCurrent(token)) {
+            self.setMediaSessionPosition()
+            self.setMediaSessionState()
+          }
         }
-
-        await sleep(200)
-
-        if (token === transitionToken) {
-          this.setMediaSessionPosition()
-          this.setMediaSessionState()
-        }
-      } catch (error) {
-        if (token === transitionToken) {
-          this.inTransition = false
-        }
-        throw error
-      }
+      )
     },
 
     /**

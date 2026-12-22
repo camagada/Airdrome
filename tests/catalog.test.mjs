@@ -118,8 +118,15 @@ import {
   releaseAudioPipeline,
   commitPipelineAfterFade,
   shouldCallAudioLoad,
-  restorePipelineGain
+  restorePipelineGain,
+  shouldZeroFadeInOnPlay,
+  detachPipelineEventHandlers,
+  cancelCrossfadeTransition,
+  executeSerializedSeek,
+  getReusableWebAudioPipeline,
+  invalidateWebAudioPipeline
 } from '../src/player/audioCleanup.js'
+import { createTransitionCoordinator } from '../src/player/transitionTokens.js'
 import {
   queueAlbumTracks,
   queueArtistTopTracks,
@@ -2713,5 +2720,216 @@ test('audioCleanup cancels stale loadTrack after fadeOut and disposes previous a
   }
   restorePipelineGain(directPipeline, 0.75)
   assert.equal(directPipeline.audio.volume, 0.75)
+})
+
+test('regression: shouldZeroFadeInOnPlay and cancelCrossfadeTransition prevent gain stuck at 0', function() {
+  // Suspended AudioContext must NOT zero fadeIn gain
+  assert.equal(shouldZeroFadeInOnPlay({
+    contextState: 'suspended',
+    crossfadeState: { coordinator: { hasStarted: function() { return false } } }
+  }), false)
+
+  // Running AudioContext with unstarted coordinator zeroes gain for fade-in
+  assert.equal(shouldZeroFadeInOnPlay({
+    contextState: 'running',
+    crossfadeState: { coordinator: { hasStarted: function() { return false } } }
+  }), true)
+
+  // Already-started coordinator must NOT zero gain
+  assert.equal(shouldZeroFadeInOnPlay({
+    contextState: 'running',
+    crossfadeState: { coordinator: { hasStarted: function() { return true } } }
+  }), false)
+
+  // Cancelling crossfade before onIncomingPlaying restores incoming gain to 1 and releases outgoing
+  var incomingPipeline = {
+    isDirect: false,
+    _fadeCancel: null,
+    fadeNode: {
+      gain: {
+        value: 0,
+        cancelScheduledValues: function() {},
+        setValueAtTime: function() {}
+      }
+    }
+  }
+  var outgoingCancelled = false
+  var detached = []
+  var released = []
+  var coordinatorCancelled = false
+  var outgoingPipeline = {
+    _fadeCancel: { cancel: function() { outgoingCancelled = true } }
+  }
+
+  cancelCrossfadeTransition({
+    activePipeline: incomingPipeline,
+    volume: 0.9,
+    getCurrentTime: function() { return 5 },
+    crossfadeState: {
+      coordinator: { cancel: function() { coordinatorCancelled = true } },
+      outgoingPipeline: outgoingPipeline
+    },
+    detachHandlers: function(p) { detached.push(p) },
+    releasePipeline: function(p) { released.push(p) }
+  })
+
+  assert.equal(incomingPipeline.fadeNode.gain.value, 1)
+  assert.equal(coordinatorCancelled, true)
+  assert.equal(outgoingCancelled, true)
+  assert.deepEqual(detached, [outgoingPipeline])
+  assert.deepEqual(released, [outgoingPipeline])
+})
+
+test('regression: detachPipelineEventHandlers clears all audio listeners and cancels stallController', function() {
+  var stallCancelled = false
+  var stallCtrl = { cancel: function() { stallCancelled = true } }
+  var controller = { _stallController: stallCtrl }
+  var oldAudio = {
+    onended: function() {},
+    onerror: function() {},
+    onstalled: function() {},
+    onpause: function() {},
+    onplay: function() {},
+    ontimeupdate: function() {},
+    ondurationchange: function() {},
+    onplaying: function() {},
+    onwaiting: function() {},
+    onseeked: function() {},
+    onloadedmetadata: function() {}
+  }
+
+  detachPipelineEventHandlers({ audio: oldAudio, stallController: stallCtrl }, controller)
+
+  assert.equal(stallCancelled, true)
+  assert.equal(controller._stallController, null)
+  assert.equal(oldAudio.onended, null)
+  assert.equal(oldAudio.ontimeupdate, null)
+  assert.equal(oldAudio.onwaiting, null)
+  assert.equal(oldAudio.onstalled, null)
+  assert.equal(oldAudio.onpause, null)
+  assert.equal(oldAudio.onplaying, null)
+  assert.equal(oldAudio.onerror, null)
+})
+
+test('regression: executeSerializedSeek drops superseded and track-changed seeks without concurrent ramps', async function() {
+  var releaseFirstFade
+  var releaseSecondFade
+  var fadeOutCalls = 0
+  var fadeInCalls = 0
+  var fakeAudio = {
+    paused: false,
+    currentTime: 10
+  }
+  var fakeController = {
+    changeToken: 1,
+    _seekToken: 0,
+    fadeTime: 0.3,
+    _cancelCrossfade: function() {},
+    getActivePipeline: function() { return { audio: fakeAudio } },
+    fadeOut: function() {
+      fadeOutCalls += 1
+      var callIdx = fadeOutCalls
+      return new Promise(function(resolve) {
+        if (callIdx === 1) {
+          releaseFirstFade = resolve
+        } else {
+          releaseSecondFade = resolve
+        }
+      })
+    },
+    fadeIn: async function() {
+      fadeInCalls += 1
+    }
+  }
+
+  // Start two overlapping seeks
+  var s1 = executeSerializedSeek(fakeController, 42)
+  var s2 = executeSerializedSeek(fakeController, 99)
+
+  // First seek finishes fadeOut after second seek already started -> must abort cleanly
+  releaseFirstFade()
+  await s1
+  assert.equal(fakeAudio.currentTime, 10)
+  assert.equal(fadeInCalls, 0)
+
+  // Second seek finishes fadeOut -> sets currentTime=99 and runs fadeIn once
+  releaseSecondFade()
+  await s2
+  assert.equal(fakeAudio.currentTime, 99)
+  assert.equal(fadeInCalls, 1)
+
+  // Seek interrupted by track change (changeToken bump) -> must abort cleanly
+  var releaseThirdFade
+  fakeController.fadeOut = function() {
+    return new Promise(function(resolve) { releaseThirdFade = resolve })
+  }
+  var s3 = executeSerializedSeek(fakeController, 120)
+  fakeController.changeToken = 2
+  releaseThirdFade()
+  await s3
+  assert.equal(fakeAudio.currentTime, 99)
+  assert.equal(fadeInCalls, 1)
+})
+
+test('regression: invalidateWebAudioPipeline prevents reusing disposed audio._webAudioPipeline', function() {
+  var stereoEnabled = null
+  var audioEl = {}
+  var webPipeline = {
+    disposed: false,
+    volumeNode: { gain: { value: 1 } },
+    replayGainNode: { gain: { value: 1 } },
+    fadeNode: { gain: { value: 0.2 } },
+    stereoWidth: { setEnabled: function(v) { stereoEnabled = v } }
+  }
+  audioEl._webAudioPipeline = webPipeline
+
+  // Active pipeline is reusable and updates parameters
+  var reused = getReusableWebAudioPipeline(audioEl, { volume: 0.6, replayGain: 0.9, stereoWidth: true })
+  assert.equal(reused, webPipeline)
+  assert.equal(webPipeline.volumeNode.gain.value, 0.6)
+  assert.equal(webPipeline.fadeNode.gain.value, 1)
+  assert.equal(stereoEnabled, true)
+
+  // After dispose() invalidation, it must not be reused
+  invalidateWebAudioPipeline(audioEl, webPipeline)
+  assert.equal(webPipeline.disposed, true)
+  assert.equal(audioEl._webAudioPipeline, null)
+  assert.equal(getReusableWebAudioPipeline(audioEl, { volume: 0.6, replayGain: 0.9, stereoWidth: false }), null)
+})
+
+test('regression: createTransitionCoordinator coordinates next/back with prebuffered switch', async function() {
+  var coord = createTransitionCoordinator()
+  var inTransition = false
+  var setInTransition = function(v) { inTransition = v }
+
+  // Start a prebuffered switch, then interrupt it with next() (invalidateSwitch + runTransition)
+  var switchToken = coord.nextSwitchToken()
+  assert.equal(coord.isSwitchTokenCurrent(switchToken), true)
+
+  var releaseOldTransition
+  var oldPromise = coord.runTransition(setInTransition, function() {
+    return new Promise(function(resolve) { releaseOldTransition = resolve })
+  })
+  assert.equal(inTransition, true)
+
+  // Simulate next() starting while old transition and switch are in flight
+  coord.invalidateSwitch()
+  assert.equal(coord.isSwitchTokenCurrent(switchToken), false)
+
+  var releaseNewTransition
+  var newPromise = coord.runTransition(setInTransition, function() {
+    return new Promise(function(resolve) { releaseNewTransition = resolve })
+  })
+  assert.equal(inTransition, true)
+
+  // Old transition resolves first -> must NOT clear inTransition of newer transition
+  releaseOldTransition()
+  await oldPromise
+  assert.equal(inTransition, true)
+
+  // New transition resolves -> clears inTransition
+  releaseNewTransition()
+  await newPromise
+  assert.equal(inTransition, false)
 })
 
