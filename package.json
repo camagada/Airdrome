@@ -1,6 +1,6 @@
 {
   "name": "airdrome",
-  "version": "0.0.0",
+  "version": "7.4.0",
   "private": true,
   "scripts": {
     "dev": "vite --host",
@@ -10,7 +10,9 @@
     "serve": "vite",
     "lint": "eslint src",
     "typecheck": "vue-tsc --noEmit",
-    "test": "node --test tests/catalog.test.mjs"
+    "test": "node --test tests/catalog.test.mjs",
+    "tauri": "tauri",
+    "sync-version": "node scripts/sync-version.mjs"
   },
   "dependencies": {
     "@capacitor/app": "^8.1.0",
@@ -41,6 +43,7 @@
     "@capacitor/assets": "^3.0.5",
     "@capacitor/cli": "^8.4.0",
     "@capacitor/core": "^8.4.0",
+    "@tauri-apps/cli": "^2.13.1",
     "@types/js-md5": "^0.8.0",
     "@types/lodash-es": "^4.17.6",
     "@typescript-eslint/eslint-plugin": "^8",

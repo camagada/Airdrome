@@ -146,6 +146,10 @@ function registerComponents(app) {
  * @returns {void}
  */
 function setupServiceWorker() {
+  if ('__TAURI_INTERNALS__' in window) {
+    return
+  }
+
   if (!('serviceWorker' in navigator)) {
     return
   }
