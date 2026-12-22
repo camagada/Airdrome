@@ -559,7 +559,7 @@
     display: flex;
     flex-direction: column;
     gap: 18px;
-    padding-top: 24px;
+    padding-top: calc(56px + env(safe-area-inset-top, 0px) + 20px);
     padding-bottom: 48px;
   }
 
